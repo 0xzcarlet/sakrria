@@ -1,0 +1,11 @@
+node_modules/
+dist/
+output/
+.sakuranovel-epub/
+browser/
+cache/
+assets/
+reports/
+.env*
+*.tmp
+.tools/

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sakura EPUB</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <h1>Sakura EPUB</h1>
+    <p>Hubungkan tab SakuraNovel yang sedang aktif ke CLI lokal.</p>
+    <p id="status" role="status">Memeriksa koneksi…</p>
+    <button id="connect">Hubungkan tab ini</button><button id="disconnect">Putuskan</button>
+    <details>
+      <summary>Izin ilustrasi tambahan</summary>
+      <p>Isi hostname hanya jika dicantumkan pada kebijakan sumber CLI.</p>
+      <label>Hostname <input id="host" placeholder="cdn.example.com" /></label
+      ><button id="grant">Berikan izin host</button>
+    </details>
+    <p class="note">
+      CLI mengatur navigasi satu per satu. Selesaikan challenge sendiri bila muncul. Tidak ada
+      jaminan Cloudflare menerima sesi ini.
+    </p>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

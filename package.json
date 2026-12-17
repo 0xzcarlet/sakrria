@@ -1,0 +1,54 @@
+{
+  "name": "sakuranovel-epub",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CLI lokal untuk membuat satu EPUB dari inventory novel yang diizinkan",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "sakuranovel-epub": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "examples",
+    "README.md",
+    "IMPLEMENTATION.md",
+    "VALIDATION.md",
+    "PRD-sakuranovel-epub.md",
+    "ekstensi"
+  ],
+  "scripts": {
+    "check": "tsc --noEmit && tsc -p tsconfig.test.json",
+    "build": "tsc",
+    "start": "node dist/cli.js",
+    "dev": "node --import tsx src/cli.ts",
+    "test": "node --import tsx --test test/*.test.ts",
+    "browser:install": "playwright install chromium",
+    "test:epubcheck": "node --import tsx scripts/epubcheck.ts",
+    "prepare": "npm run build",
+    "test:browser": "node --import tsx scripts/browser-fixture.ts",
+    "format:check": "prettier --check src test scripts ekstensi",
+    "format": "prettier --write src test scripts ekstensi",
+    "browser:manual": "node --import tsx scripts/browser-manual.ts",
+    "extension:setup": "npm run build && node --import tsx scripts/install-extension-host.ts"
+  },
+  "dependencies": {
+    "cheerio": "1.2.0",
+    "commander": "14.0.3",
+    "fast-xml-parser": "5.12.1",
+    "fflate": "0.8.4",
+    "playwright": "1.66.0",
+    "sharp": "0.35.6"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "prettier": "3.10.3",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3"
+  },
+  "overrides": {
+    "css-what": "8.1.0"
+  }
+}

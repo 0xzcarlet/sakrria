@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "contoh-sintetis",
+  "title": "Contoh Buku Sintetis",
+  "author": "Penulis Fixture",
+  "language": "id",
+  "rights": { "statement": "Konten contoh orisinal dalam proyek ini, boleh dipakai untuk pengujian." },
+  "chapters": [
+    { "id": "prolog", "label": "Chapter 0 — Prolog", "file": "chapter-0.html" },
+    { "id": "bab1", "label": "Chapter 1", "file": "chapter-1.xhtml" }
+  ]
+}
