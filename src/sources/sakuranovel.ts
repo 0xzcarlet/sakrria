@@ -1,6 +1,6 @@
 import { load } from 'cheerio';
 import { AppError, type ChapterRef, type RawChapter, type OrderReview } from '../types.js';
-import { assert, canonical, hash, sourceUrl } from '../util.js';
+import { assert, canonical, sourceUrl } from '../util.js';
 import { chapterRef, manifest, inventoryHash, approve } from '../order.js';
 import type { VisibleBrowser } from '../browser.js';
 import { parseEvidence } from '../inspection.js';

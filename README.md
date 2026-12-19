@@ -1,34 +1,154 @@
 # sakuranovel-epub
 
-CLI lokal Node.js 24+ / TypeScript untuk membuat **satu EPUB 3 per seri** dengan TOC, urutan yang diaudit, gambar offline, dan resume snapshot. Tidak menerjemahkan atau meringkas teks. Pengembangan dan tes menggunakan konten sintetis; adaptasi live SakuraNovel **belum disertifikasi** pada pengambilan seluruh seri.
+CLI lokal untuk mengumpulkan seri SakuraNovel menjadi **satu EPUB 3**, dengan audit urutan, ilustrasi offline, checkpoint dan resume. Teks mengikuti sumber; tidak ada translasi atau ringkasan.
 
-Rencana: [IMPLEMENTATION.md](IMPLEMENTATION.md). Persyaratan: [PRD-sakuranovel-epub.md](PRD-sakuranovel-epub.md). Bukti pengujian dan batasan: [VALIDATION.md](VALIDATION.md).
+Panduan ekstensi: [ekstensi/README.md](ekstensi/README.md). Spesifikasi: [PRD-sakuranovel-epub.md](PRD-sakuranovel-epub.md).
 
 ## Instalasi
 
-macOS, Windows, Linux: pasang Node.js 24+, lalu dari folder proyek:
+Gunakan Node.js 24+. Untuk Chrome harian melalui ekstensi, native host mendukung macOS/Linux.
 
 ```sh
 npm ci
-npm run check
-npm test
 npm run build
-npm run browser:install
-npm link
-sakuranovel-epub --help
+npm run extension:setup
 ```
 
-Untuk offline import, browser tidak diperlukan. `npm link` opsional: gunakan `node dist/cli.js` sebagai pengganti binary. Linux memerlukan dependency OS Playwright; lihat dokumentasi instalasi Playwright. Pada macOS yang tidak mendukung Chromium bawaan, CLI mencoba Google Chrome yang kompatibel jika executable Chromium belum terpasang. Tutup proses lain yang menggunakan profil CLI.
+Buka `chrome://extensions`, aktifkan **Developer mode**, klik **Load unpacked**, lalu pilih folder `ekstensi` dari proyek ini. Lihat [panduan ekstensi](ekstensi/README.md) untuk pengaturan direktori data dan troubleshooting.
 
-## Coba tanpa jaringan
+Installer native host cukup dijalankan saat pemasangan awal atau setelah lokasi proyek/Node berubah. Untuk penggunaan sehari-hari, langsung jalankan command di bawah.
+
+## Mulai scan sampai EPUB
+
+Dari direktori root proyek:
 
 ```sh
-node dist/cli.js import examples/manifest-local.json --data-dir ./.sakuranovel-epub -o ./output/contoh.epub
+node dist/cli.js finish \
+  "https://sakuranovel.id/series/a-regressors-tale-of-cultivation/" \
+  --browser extension \
+  -o ./output/a-regressors-tale-of-cultivation.epub
 ```
 
-Buka `output/contoh.epub` di reader EPUB. Contoh ini sepenuhnya buatan sendiri. Jalankan kembali command yang sama untuk resume; gunakan `--overwrite` jika output sudah ada. `--refresh` membuat snapshot baru dan mengambil ulang seluruh chapter.
+Saat terminal menampilkan `[CONNECT]`, buka tab seri di Chrome, klik ikon **Sakura EPUB**, lalu **Hubungkan tab ini**. CLI mengoperasikan tab itu; gunakan tab lain untuk aktivitas lain.
 
-Format manifest lokal:
+`finish` menjalankan alur berikut:
+
+1. Membaca inventory seri atau melanjutkan snapshot yang tersimpan.
+2. Jika order belum verified, memindai seluruh kandidat urutan baca dari prolog/awal sampai akhir, tanpa mendahulukan sampel tengah/akhir.
+3. Memvalidasi metadata dan konten, lalu menyimpan evidence serta cache dalam kunjungan yang sama.
+4. Memverifikasi konflik menggunakan canonical URL dan navigasi next/prev. Bukti yang tidak cukup menghentikan proses untuk review.
+5. Memeriksa seluruh cache, duplikasi isi, aset, urutan dan inventory akhir, kemudian membuat satu EPUB.
+
+Pada seri dengan prolog 0, prolog tetap disertakan sebelum chapter 1. Log `[SCAN] n/total` menunjukkan posisi inventory, bukan penggantian nomor chapter. Label asli, nomor ganda dan side story tetap dipertahankan. Sesudah scan, build memakai cache; browser dapat kembali ke halaman seri untuk pemeriksaan inventory akhir.
+
+Tidak diperlukan file izin atau `access-records`. Challenge tetap diselesaikan manual pada Chrome; CLI menunggu tanpa reload/navigasi baru. Tidak ada solver, perubahan fingerprint atau ekspor cookies.
+
+## Berhenti, lanjutkan dan update
+
+- **Berhenti:** tekan Ctrl+C. Cache valid terakhir tetap tersimpan.
+- **Lanjutkan:** jalankan command yang sama dan hubungkan tab kembali. Cache valid dilewati; sisa chapter diproses dalam urutan baca.
+- **Output sudah ada:** pilih nama lain atau tambahkan `--overwrite`. File lama diganti hanya setelah kandidat baru valid.
+- **Snapshot baru:** gunakan `--refresh` hanya jika sengaja ingin mengambil ulang. Jangan memakainya untuk resume biasa.
+- **Update kode CLI:** hentikan job, jalankan `npm run build`, kemudian mulai ulang command yang sama. Proses yang sudah berjalan tetap memakai kode lama.
+- **Update ekstensi:** reload di `chrome://extensions` jika file ekstensi berubah, lalu hubungkan tab lagi. Perubahan CLI saja tidak memerlukan reload ekstensi.
+
+## Command
+
+| Command               | Fungsi                                                                                           |
+| --------------------- | ------------------------------------------------------------------------------------------------ |
+| `finish <url>`        | Scan berurutan, verifikasi order, kumpulkan dan buat EPUB                                        |
+| `plan <url>`          | Discovery dan audit daftar; tidak mengumpulkan isi chapter                                       |
+| `inspect-order <url>` | Inspeksi metadata seluruh daftar dalam urutan kandidat; simpan evidence dan review bila terbukti |
+| `run <url>`           | Kumpulkan/build dari order yang sudah valid; gunakan `--review` jika diperlukan                  |
+| `status <url>`        | Periksa snapshot dan cache lokal tanpa jaringan                                                  |
+| `build <url>`         | Bangun ulang EPUB offline dari cache valid                                                       |
+| `import <manifest>`   | Bangun EPUB dari HTML/XHTML lokal                                                                |
+| `extension-check`     | Uji koneksi Native Messaging tanpa membaca konten                                                |
+
+Gunakan `node dist/cli.js <command> --help` untuk opsi. `npm link` opsional jika ingin memakai binary `sakuranovel-epub` langsung.
+
+| Opsi                      | Keterangan                                                               |
+| ------------------------- | ------------------------------------------------------------------------ |
+| `--browser extension`     | Chrome harian melalui ekstensi; default CLI adalah `playwright`          |
+| `--data-dir <dir>`        | Default `~/.sakuranovel-epub`; harus sama dengan konfigurasi native host |
+| `-o, --output <path>`     | File `.epub`; default `./output/<judul>.epub`                            |
+| `--review <file>`         | Keputusan order untuk fingerprint inventory dan audit yang cocok         |
+| `--delay-ms <n>`          | Jeda minimum 3000 ms antar navigasi/permintaan terkontrol                |
+| `--asset-host <hostname>` | Host CDN ilustrasi tambahan; dapat diulang                               |
+| `--epubcheck <jar>`       | Jalankan EPUBCheck sebelum publish; juga membaca `EPUBCHECK_JAR`         |
+| `--refresh`               | Snapshot baru, ambil ulang chapter                                       |
+| `--overwrite`             | Ganti output lama secara atomik setelah validasi                         |
+
+Untuk adapter Playwright, jalankan `npm run browser:install` terlebih dahulu. Adapter ini membuka browser terlihat dengan profil terpisah. `npm run browser:manual` hanya membuka browser biasa; tidak menghubungkannya ke scraper.
+
+## Ilustrasi dan EPUBCheck
+
+Host aset default adalah `sakuranovel.id`. Untuk CDN tambahan, gunakan `--asset-host cdn.example.com` dan berikan izin hostname yang sama melalui popup ekstensi. Gambar isi wajib tersedia dan valid; kegagalan menghentikan job. Cover opsional dan dapat dihilangkan dengan warning. Tidak ada gambar remote dalam EPUB.
+
+Jika Java 11+ dan [EPUBCheck resmi](https://github.com/w3c/epubcheck/releases) sudah tersedia, tambahkan:
+
+```sh
+--epubcheck /path/epubcheck.jar
+```
+
+Ganti path dengan lokasi jar yang sebenarnya. Validator internal selalu memeriksa ZIP, XML, aset, referensi dan urutan TOC/spine. Dengan opsi tersebut, checker eksternal juga dijalankan sebelum publish menggunakan `--failonwarnings`. Laporan disimpan di direktori data seri.
+
+## Order review dan kelengkapan
+
+Nomor chapter bukan primary key. ID berasal dari URL kanonik; label mentah dan semua kandidat nomor dipertahankan. Query bermakna tidak dibuang, sedangkan fragment dan tracking yang dikenal dinormalisasi.
+
+Review v2 diikat ke fingerprint inventory dan audit. Semua ID harus tercakup tepat sekali pada `orderedIds` atau `exclusions`, dan setiap konflik membutuhkan evidence. Exclusion hanya untuk duplikat/entri irrelevant yang sudah terkonfirmasi. Review lama atau tidak cocok ditolak.
+
+`finish` dapat membuat review ketika canonical dan next/prev membuktikan urutan kandidat. Jika buktinya tidak cukup, periksa `order-audit.json`, `order-evidence.json`, dan `order-review.json` di direktori seri. Gunakan review yang sudah diperbaiki melalui `--review <file>`.
+
+Diskontinuitas label dapat diselesaikan sebagai `numbering_only` bila buktinya mendukung. Gap sumber yang benar-benar dikonfirmasi dicatat di `acceptedSourceGaps` dan menghasilkan `*-source-incomplete.epub` dengan catatan pada halaman awal. Download gagal atau konflik unresolved tidak menghasilkan EPUB. Kelengkapan terhadap inventory tersedia tidak menjamin upstream/karya asli lengkap.
+
+## Data dan troubleshooting
+
+Data privat disimpan di `~/.sakuranovel-epub`:
+
+```text
+native-host/                 # launcher Native Messaging
+extension-token              # token koneksi lokal
+series/<seriesId>/
+  manifest.json
+  checkpoint.json
+  inspection/                # evidence per chapter
+  chapters/                  # konten valid per ID
+  assets/
+  order-audit.json
+  order-evidence.json
+  order-review.json
+  diagnostics/
+  report.json
+  epubcheck-report.json      # jika EPUBCheck dijalankan
+```
+
+Hanya satu job boleh memakai data directory yang sama. Lock dengan PID yang terbukti mati dapat dipulihkan otomatis. Jangan menghapus lock aktif atau membagikan token, cache dan profil browser. File dibuat privat jika OS mendukung.
+
+| Gejala                               | Tindakan                                                                 |
+| ------------------------------------ | ------------------------------------------------------------------------ |
+| Menunggu `[CONNECT]`                 | Buka popup ekstensi pada tab SakuraNovel dan hubungkan                   |
+| Native host terputus/tidak ditemukan | Ikuti troubleshooting di panduan ekstensi                                |
+| Parser gagal                         | Baca alasan dan file JSON di `diagnostics/` yang ditampilkan terminal    |
+| Review diperlukan / exit 3           | Periksa evidence dan review; jangan menghapus konflik agar proses lanjut |
+| Host ilustrasi ditolak               | Tambahkan `--asset-host` dan izin host pada popup                        |
+| Tab ditutup / koneksi putus          | Mulai ulang command yang sama dan hubungkan lagi                         |
+| Inventory berubah                    | Tinjau perubahan sebelum membuat snapshot baru; versi tidak dicampur     |
+| EPUBCheck gagal                      | Periksa `epubcheck-report.json`; output lama tetap aman                  |
+
+Diagnostik parser berisi hitungan selector, heading metadata, contoh link tanpa query dan struktur DOM. Narasi chapter, isi script/form dan cookies tidak disimpan di laporan tersebut. Browser menunggu render DOM normal hingga 15 detik sebelum melaporkan kegagalan; challenge menunggu tindakan manual.
+
+Exit code: `0` sukses, `1` error internal/jaringan akhir, `2` input/config, `3` perlu review, `4` akses/domain ditolak, `5` validasi EPUB/cache gagal, `130` interupsi.
+
+## Penggunaan offline
+
+```sh
+node dist/cli.js import examples/manifest-local.json \
+  --data-dir ./.sakuranovel-epub -o ./output/contoh.epub
+```
+
+Contoh manifest:
 
 ```json
 {
@@ -37,130 +157,34 @@ Format manifest lokal:
   "title": "Buku Saya",
   "author": "Penulis",
   "language": "id",
-  "rights": { "statement": "Saya pemegang hak konten dan ilustrasi ini." },
-  "cover": "cover.png",
   "chapters": [
-    { "id": "prolog", "label": "Chapter 0", "file": "prolog.html", "selector": "#chapter-content" },
-    { "id": "bab1", "label": "Chapter 1", "file": "bab1.xhtml" }
+    { "id": "prolog", "label": "Chapter 0", "file": "prolog.html" },
+    { "id": "bab1", "label": "Chapter 1", "file": "bab1.xhtml", "selector": "article" }
   ]
 }
 ```
 
-`author`, `cover`, dan `rights.statement` opsional. File dan symlink harus tetap berada dalam direktori manifest. Default selector `#chapter-content`; tentukan selector kontainer isi yang unik jika berbeda. Importer menerima HTML/XHTML dan mempertahankan paragraf, emphasis, list, Unicode, pemisah adegan, dan line break. Gabungkan seluruh bagian chapter sebelum import; indikasi pagination/preview/truncation ditolak. Gambar relatif disimpan offline, diperiksa, dikonversi PNG, dan dideduplikasi berdasarkan hash. Gambar remote tidak diambil oleh importer lokal. Ilustrasi isi yang gagal menghentikan proses; cover gagal hanya menghasilkan warning.
+`author`, `cover`, dan metadata `rights` opsional. Default selector isi `#chapter-content`; selector harus menunjuk satu kontainer utuh. File, gambar dan symlink harus berada dalam direktori manifest. Importer tidak mengakses jaringan. Gabungkan bagian chapter yang dipaginasi sebelum import.
 
-## Penggunaan online
-
-```sh
-sakuranovel-epub plan "https://sakuranovel.id/series/<slug>/"
-sakuranovel-epub run "https://sakuranovel.id/series/<slug>/"
-sakuranovel-epub run "https://sakuranovel.id/series/<slug>/" --review ./order-review.json
-sakuranovel-epub status "https://sakuranovel.id/series/<slug>/"
-sakuranovel-epub build "https://sakuranovel.id/series/<slug>/" -o ./output/book.epub
-```
-
-`plan` mengumpulkan metadata dan inventory saja; dapat memakai snapshot lokal yang sudah ada. `run` melanjutkan snapshot tersimpan. `build` dan `status` tidak menghubungi situs. Build menerima `--review` untuk keputusan order baru dan memeriksa kembali cache; perubahan urutan tidak menghapus cache chapter dengan identitas yang cocok.
-
-`plan` dan `run` langsung memulai browser atau menunggu ekstensi. Tidak diperlukan file `access-records`, catatan persetujuan, atau flag konfirmasi tambahan. URL/domain, delay minimum, audit order, validasi cache dan kelengkapan EPUB tetap diperiksa.
-
-Host ilustrasi default `sakuranovel.id`. Tambahkan CDN tertentu dengan `--asset-host cdn.example.com` (dapat diulang). Untuk adapter ekstensi, izin host Chrome yang sesuai diberikan melalui popup. Redirect off-domain dan aset invalid tetap ditolak.
-
-## Order review
-
-ID chapter merupakan hash URL kanonik, bukan nomor atau sequence. Tracking yang dikenal dan fragment dihapus; query bermakna dipertahankan. Duplicate URL dihitung sekali dan dicatat di audit. Label asli, semua kandidat nomor chapter, dan indeks DOM disimpan. Orientasi descending yang konsisten dibalik; subpart dibandingkan sebagai integer terpisah (`2.2` sebelum `2.10`). Extra dan side story mengikuti posisi sumber/kandidat, tanpa dicampur ke nomor main. Urutan numerik bercampur tidak ditebak.
-
-Jika ada gap, nomor/label ganda, multi-number, label unknown, isi duplikat, atau navigasi bertentangan, CLI keluar 3 dan menulis `order-audit.json` serta template `order-review.json` di direktori seri. Tidak ada EPUB sampai review valid.
-
-1. Susun `orderedIds` persis sesuai urutan baca. Setiap ID inventory harus muncul tepat sekali pada `orderedIds` atau `exclusions`.
-2. Isi alasan setiap exclusion; hanya keluarkan duplikat/entri irrelevant yang sudah dikonfirmasi.
-3. Isi `conflictResolutions` dengan `issueId` audit dan `evidence` pemeriksaan untuk **setiap** konflik.
-4. Untuk gap sumber asli, tambahkan `acceptedSourceGaps`: `label` harus persis `detail` issue gap dan `evidence` harus terisi. Tidak boleh memakai ini untuk menutupi download gagal.
-5. Jalankan ulang `run`/`import`/`build` dengan `--review <file>`. Fingerprint basi ditolak.
-
-Gap sumber yang dikonfirmasi menghasilkan nama `*-source-incomplete.epub`, catatan di halaman awal, dan report. Tidak mengklaim karya lengkap. Konflik baru setelah collection menghasilkan review baru; keputusan lama perlu ditinjau kembali.
-
-## Resume, cache, dan pemulihan
-
-Default data: `~/.sakuranovel-epub`, dapat diubah dengan `--data-dir`. Satu process lock per direktori; hanya lock dengan PID yang terbukti mati dipulihkan. Profil browser terpisah dari profil utama. File dibuat privat (0700/0600 jika OS mendukung). Jangan taruh data privat dalam repository atau folder sinkronisasi publik.
-
-Manifest, cache chapter, checkpoint, audit/review, aset, dan report disimpan atomik. Chapter valid direuse hanya dalam snapshot yang sama, sesudah pemeriksaan schema, checksum, XHTML, dan digest seluruh aset. Cache rusak diambil ulang per item pada run/import; offline build menolak cache rusak. File sumber lokal juga memiliki revision digest. `--refresh` selalu membuat snapshot terpisah; tidak mengklaim cache valid sama dengan versi situs terkini. Inventory diperiksa ulang sebelum finalisasi collection.
-
-Ctrl+C atau browser ditutup menyimpan progres valid terakhir. Saat `WAITING_VERIFICATION`, selesaikan verifikasi sendiri pada browser terlihat; CLI hanya mengamati DOM tanpa reload atau navigasi baru. Browser harus kembali ke target yang sama dan struktur yang valid. Penolakan/verifikasi gagal menghentikan job. Navigasi dilakukan satu per satu, jeda minimum 3 detik atau lebih sesuai kebijakan. Error sementara dicoba maksimal 3 retry setelah awal dengan backoff 5/15/45 detik; HTTP 429 menghormati `Retry-After`. Struktur asing/locked/denial tidak di-retry membabi buta.
-
-Output sudah ada: gunakan nama lain atau `--overwrite`. EPUB lama tetap aman sampai file sementara baru selesai divalidasi. Output harus berekstensi `.epub`. Jangan menghapus process lock yang pemiliknya belum terbukti mati. Jika manifest rusak, gunakan `--refresh`; cache snapshot lama tidak dianggap mutakhir.
-
-Exit codes: 0 sukses; 1 internal/jaringan akhir; 2 input/config; 3 review diperlukan; 4 akses/izin; 5 validasi EPUB/cache; 130 interupsi. Log default tidak menampilkan teks atau judul chapter masa depan. `--verbose` disediakan, tetapi tidak membuka log sensitif tambahan.
-
-## Validasi pengembangan
+## Pengembangan dan bukti pengujian
 
 ```sh
 npm run check
 npm test
 npm run build
+npm run format:check
 npm run test:browser
-```
-
-`test:browser` memerlukan Google Chrome dan desktop; memakai profil sementara dan halaman challenge sintetis yang seluruh request-nya diintersep lokal. Klik tombol simulasi hanya di fixture, bukan challenge produksi. Tidak ada tes/CI yang otomatis mengakses SakuraNovel.
-
-Unduh [EPUBCheck resmi](https://github.com/w3c/epubcheck/releases) dan Java 11+, lalu:
-
-```sh
 EPUBCHECK_JAR=/path/epubcheck.jar npm run test:epubcheck
 ```
 
-PowerShell: `$env:EPUBCHECK_JAR='C:\path\epubcheck.jar'; npm run test:epubcheck`. Skrip menghasilkan buku sintetis 1.200 chapter, cover dan ilustrasi, menjalankan checker dengan `--failonwarnings`, lalu membersihkan file sementara. Runtime build memakai validator ZIP/XML/referensi/order internal; EPUBCheck adalah pemeriksaan pengujian/release terpisah.
+`test:browser` memerlukan Google Chrome dan desktop; request fixture diintersep lokal. `test:epubcheck` membutuhkan Java dan jar resmi. Semua automated tests menggunakan konten sintetis, tanpa akses otomatis ke SakuraNovel.
 
-Untuk Bigme B6, pindahkan `.epub` yang valid melalui USB/file transfer lokal, buka pada reader perangkat, lalu periksa TOC dan chapter awal/tengah/akhir. Kompatibilitas fisik Bigme dan reader EPUB desktop belum diuji di lingkungan pengembangan ini.
+Bukti terakhir yang sudah dijalankan pada macOS, Node 24:
 
-## Referensi dan keputusan reuse
+- **48/48 tes lulus**, check/build/format lulus.
+- Tes scan berurutan, satu kunjungan per chapter, cache/resume dan pemulihan evidence lulus.
+- Native Messaging nyata dengan peer sintetis, HTTP/Retry-After, binding tab, challenge manual sintetis dan SIGINT diuji.
+- EPUB sintetis 1.200 chapter dengan cover/ilustrasi lolos EPUBCheck 5.4.0 tanpa error/warning.
+- Native Messaging dan discovery live 838 entri pada satu snapshot sudah berhasil. Jumlah tersebut bukan konstanta program atau bukti seluruh isi sudah valid.
 
-`watpaddpub` dibaca dari checkout lokal milik pengguna (`../watpaddpub`): package.json, types/util/lock, browser, download, epub, dan test. Diadaptasi konsep lock berownership, cache, browser headed, validasi EPUB, dan publikasi atomik. Selector, login, API dan asumsi Wattpad tidak dipakai. Tidak ada file konten/profil referensi disalin dan repo referensi tidak diubah.
-
-[`novel-scraper`](https://github.com/0xzcarlet/novel-scraper/blob/main/novel_scraper.py) dibaca sebagai audit failure cases: break pada sedikit chapter baru, safety limit, dan exception dapat memberi inventory parsial. Implementasi ini memperlakukan pagination berulang/abnormal sebagai kegagalan.
-
-Format mengacu pada [W3C EPUB](https://www.w3.org/TR/epub-33/) dan lifecycle browser pada [Playwright](https://playwright.dev/docs/api/class-browsertype#browser-type-launch-persistent-context). Dependency dikunci di package-lock.json; override css-what 8.1.0 memperbaiki advisory parser selector transitif dan diverifikasi dengan test suite.
-
-## Buka Chrome harian secara manual
-
-```sh
-npm run browser:manual -- "https://sakuranovel.id/series/a-regressors-tale-of-cultivation/"
-```
-
-Pada macOS command ini membuka Google Chrome biasa; Windows/Linux memakai browser default OS. Tidak menggunakan Playwright, remote debugging, perubahan fingerprint, ekspor cookies, atau penyalinan profil. Pengguna mengoperasikan browser sendiri. Command ini tidak menghubungkan sesi tersebut ke CLI dan tidak memulai pengunduhan chapter. Keberhasilan melewati challenge tidak dijamin.
-
-## Scraper melalui ekstensi Chrome harian
-
-Adapter tambahan tersedia melalui `--browser extension`. Folder instalasi dan petunjuk lengkap: [ekstensi/README.md](ekstensi/README.md).
-
-```sh
-npm run extension:setup
-# Load unpacked folder ekstensi pada chrome://extensions
-node dist/cli.js extension-check
-# Saat CLI menunggu, klik Hubungkan tab ini pada popup ekstensi.
-```
-
-Native host dan installer tersedia untuk macOS/Linux. Pengguna sudah mengonfirmasi `extension-check` berhasil; collection live masih perlu diuji.
-
-## Diagnostik parser halaman
-
-Jika selector gagal, CLI sekarang menampilkan alasan parser yang spesifik dan menyimpan laporan otomatis di `DATA_DIR/series/<seriesId>/diagnostics/series-<hash>.json` atau `chapter-<hash>.json`. Laporan memuat jumlah kecocokan selector, heading metadata, contoh link daftar tanpa query, dan struktur tag/class/id. Teks narasi chapter, isi script/form dan cookies tidak disimpan dalam diagnostik. Tidak perlu menyalin seluruh view source.
-
-Sebelum gagal, browser menunggu render DOM sampai 15 detik dengan membaca tab yang sama; tidak ada reload/navigasi tambahan. Challenge tetap menunggu tindakan manual. Sesudah discovery dan order valid, `run --browser extension` menavigasi semua chapter wajib satu per satu, menyimpan checkpoint tiap item, dan menghasilkan satu EPUB. `plan` hanya mengaudit daftar, tidak mengambil semua chapter.
-
-## Eksekusi berurutan sampai EPUB
-
-```sh
-node dist/cli.js finish "https://sakuranovel.id/series/<slug>/" --browser extension --epubcheck /path/epubcheck.jar
-```
-
-`finish` melanjutkan snapshot tersimpan, memeriksa seluruh chapter dalam urutan baca bila order belum verified, menyimpan evidence dan konten valid dalam satu kunjungan, lalu membuat review v2 hanya ketika canonical dan next/prev membuktikan urutan kandidat. Tahap build memakai cache tersebut tanpa membuka chapter ulang. Semua URL berbeda tetap dipertahankan. Konflik yang buktinya tidak cukup menghentikan workflow; tidak ada auto-accept tanpa bukti.
-
-Untuk inspeksi metadata saja: `inspect-order <url> --browser extension`. Review v2 diikat ke fingerprint inventory dan audit; review v1 perlu diperiksa ulang. Gap label yang terbukti terhubung oleh navigasi dapat diselesaikan sebagai `numbering_only`; gap sumber terkonfirmasi tetap ditandai source-incomplete.
-
-Ekstensi versi 0.2.0 menambahkan observasi HTTP dokumen pada tab terhubung (`webRequest`) dan membawa `Retry-After`; tidak mengubah header/fingerprint/cookies. Reload ekstensi sekali setelah update. Retry terbatas berlaku untuk HTTP 429/5xx; challenge tetap menunggu tindakan manual, tanpa reload otomatis. RPC/protokol/struktur asing berhenti. `--epubcheck <jar>` memvalidasi EPUB sementara dengan checker eksternal sebelum file final dipublikasikan; report disimpan pada data seri.
-
-
-### Scan berurutan
-
-`finish` sekarang memindai seluruh inventory dalam urutan baca: prolog/awal sampai akhir, tanpa mendahulukan sampel tengah/akhir. Pada seri contoh, prolog bernomor 0 disertakan sebelum chapter 1. Log `[SCAN] n/total` menunjukkan posisi inventory, bukan penggantian nomor cerita. Nomor ganda tetap dipertahankan sesuai sumber.
-
-Evidence dan konten tervalidasi disimpan sekaligus pada kunjungan yang sama. Saat resume, cache konten valid dilewati; evidence yang file terpisahnya hilang dapat dipulihkan dari cache tanpa navigasi ulang. Sesudah scan, validasi/build memakai cache; pemeriksaan inventory akhir boleh kembali ke halaman seri. Proses yang sudah berjalan sebelum update perlu Ctrl+C dan command yang sama dijalankan ulang tanpa `--refresh`.
+EPUB full seri live belum dinyatakan selesai dan lolos checker. Reader desktop/Bigme fisik serta eksekusi aktual Windows/Linux belum disertifikasi di lingkungan ini. Native host Windows belum didukung. Untuk Bigme, pindahkan EPUB valid melalui USB lalu periksa TOC dan chapter awal/tengah/akhir.

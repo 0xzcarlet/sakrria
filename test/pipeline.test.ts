@@ -1,15 +1,8 @@
 import test from 'node:test';
 import a from 'node:assert/strict';
 import { join } from 'node:path';
-import { writeFile, readFile } from 'node:fs/promises';
-import {
-  Checkpoint,
-  prepare,
-  collect,
-  cachedChapters,
-  status,
-  offlineBuild,
-} from '../src/pipeline.js';
+import { writeFile } from 'node:fs/promises';
+import { Checkpoint, prepare, collect, cachedChapters, status } from '../src/pipeline.js';
 import { retry, httpError, readJson, atomicJson } from '../src/util.js';
 import { AppError, type Manifest } from '../src/types.js';
 import { FakeSource, temp } from './helpers.js';

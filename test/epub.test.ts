@@ -1,12 +1,12 @@
 import test from 'node:test';
 import a from 'node:assert/strict';
 import { join } from 'node:path';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { strFromU8, strToU8, zipSync, unzipSync } from 'fflate';
-import { prepare, collect, Checkpoint, cachedChapters } from '../src/pipeline.js';
+import { prepare, collect, Checkpoint } from '../src/pipeline.js';
 import { validateEpub } from '../src/validate.js';
-import { buildEpub, publishEpub } from '../src/epub.js';
-import { approve, reviewTemplate } from '../src/order.js';
+import { publishEpub } from '../src/epub.js';
+import { reviewTemplate } from '../src/order.js';
 import { book, FakeSource, temp } from './helpers.js';
 test('AC02/19 1200 synthetic chapters one EPUB, first/middle/last text and TOC intact', async (t) => {
   const root = await temp(t),

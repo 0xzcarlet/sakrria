@@ -70,8 +70,7 @@ export async function prepare(
   return m;
 }
 export function collectionIssues(m: Manifest, caches: ChapterCache[]) {
-  const refs = ordered(m),
-    issues: import('./types.js').Issue[] = [];
+  const issues: import('./types.js').Issue[] = [];
   const digests = new Map<string, string[]>();
   // Compare normalized narrative as well as exact XHTML+asset digests.
   for (const c of caches) {
@@ -146,48 +145,6 @@ async function enforceNewIssues(
   approve(m);
   await saveManifest(root, m);
   await requireOrder(root, m, checkpoint);
-}
-export async function smokeCollect(
-  source: Source,
-  root: string,
-  m: Manifest,
-  checkpoint: Checkpoint,
-  log: Log,
-  signal?: AbortSignal,
-) {
-  validateManifest(m);
-  const refs = ordered(m),
-    selected = new Set([0, 1, Math.floor(refs.length / 2), refs.length - 1]);
-  const multi = refs.findIndex((c) => c.numberCandidates.length > 1);
-  if (multi >= 0) selected.add(multi);
-  for (let i = 1; i < refs.length; i++)
-    if (refs[i]!.kind !== refs[i - 1]!.kind) {
-      selected.add(i - 1);
-      selected.add(i);
-    }
-  for (const issue of m.issues.filter((i) => i.type === 'duplicate_number').slice(0, 1))
-    for (const id of issue.ids) {
-      const index = refs.findIndex((c) => c.id === id);
-      if (index >= 0) selected.add(index);
-    }
-  const manager = new Assets(root, (url) => source.asset(url));
-  const done: ChapterCache[] = [];
-  for (const i of [...selected].sort((a, b) => a - b)) {
-    const c = await obtainChapter(source, root, m, refs[i]!, manager, signal);
-    await enforceNewIssues(root, m, navigationIssues(m, c), checkpoint);
-    done.push(c);
-    log(`[SMOKE] ${done.length}/${selected.size} valid`);
-  }
-  await atomicJson(join(root, 'smoke-report.json'), {
-    inventoryFingerprint: m.inventoryFingerprint,
-    orderFingerprint: m.orderFingerprint,
-    checkedAt: new Date().toISOString(),
-    chapters: done.map((c) => ({
-      id: c.chapterId,
-      contentHash: c.contentHash,
-      assets: c.assets.length,
-    })),
-  });
 }
 export async function verifyCollection(
   root: string,

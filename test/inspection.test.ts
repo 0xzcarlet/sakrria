@@ -1,7 +1,7 @@
 import test from 'node:test';
 import a from 'node:assert/strict';
 import { book, temp } from './helpers.js';
-import { approve, audit, reviewTemplate, validateManifest } from '../src/order.js';
+import { approve, audit, validateManifest } from '../src/order.js';
 import {
   parseEvidence,
   resolveFromEvidence,
@@ -69,31 +69,6 @@ test('inspection checkpoint resumes without revisiting verified evidence', async
   a.equal(calls, 3);
   await inspectOrder(source, root, m, new Checkpoint(root), () => {});
   a.equal(calls, 3);
-});
-
-test('evidence review, smoke cache and full collector work together without refetching smoke chapters', async (t) => {
-  const { FakeSource } = await import('./helpers.js');
-  const { smokeCollect, collect, status } = await import('../src/pipeline.js');
-  const { join } = await import('node:path');
-  const root = await temp(t),
-    m = book(['Chapter 0', 'Chapter 1', 'Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4']),
-    evidence = mock(m),
-    cp = new Checkpoint(root),
-    source = new FakeSource(m);
-  await inspectOrder(
-    { inspect: async (ref) => evidence.find((e) => e.chapterId === ref.id)! },
-    root,
-    m,
-    cp,
-    () => {},
-  );
-  await smokeCollect(source, root, m, cp, () => {});
-  const before = [...source.calls];
-  a.ok(before.length > 0);
-  await collect(source, root, m, cp, () => {}, { output: join(root, 'full.epub') });
-  a.equal(source.calls.length, m.chapters.length);
-  for (const id of before) a.equal(source.calls.filter((x) => x === id).length, 1);
-  a.equal((await status(root)).state, 'COMPLETE');
 });
 
 test('finish visits all chapters once in contiguous reading order and builds entirely from that cache', async (t) => {

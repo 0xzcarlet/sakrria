@@ -1,6 +1,6 @@
 import { ExtensionTransport } from './extension-transport.js';
 import { waitForPage, pageState } from './browser.js';
-import { AppError, type Log } from './types.js';
+import { type Log } from './types.js';
 import { assert, canonical, sleep, sourceUrl, httpError, retry } from './util.js';
 import type { BrowserPolicy } from './policy.js';
 export class ExtensionBrowser {

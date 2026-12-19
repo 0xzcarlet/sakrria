@@ -1,6 +1,6 @@
 import test from 'node:test';
 import a from 'node:assert/strict';
-import { writeFile, mkdir, symlink } from 'node:fs/promises';
+import { writeFile, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { LocalSource } from '../src/sources/local.js';

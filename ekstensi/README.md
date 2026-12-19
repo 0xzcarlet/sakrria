@@ -1,89 +1,83 @@
-# Ekstensi Sakura EPUB — Chrome harian
+# Sakura EPUB — Local Bridge
 
-Ekstensi Manifest V3 ini menghubungkan **satu tab SakuraNovel yang Anda pilih** pada Chrome harian ke CLI lokal melalui Native Messaging. Tidak memerlukan remote debugging, Playwright, akses akun Google, izin cookies, atau penyalinan profil. Tidak mengubah fingerprint dan tidak menyelesaikan challenge otomatis. Cloudflare tetap bisa menolak akses.
+Ekstensi menghubungkan satu tab SakuraNovel di Chrome harian ke CLI lokal melalui Native Messaging. Alur scan, resume, order dan EPUB dijelaskan di [README utama](../README.md).
 
-## 1. Siapkan native host
+## Instalasi awal
 
-Dari direktori root proyek (Node.js 24+, dependency sudah terpasang):
+Dari root proyek, setelah Node.js 24+ dan dependency terpasang:
 
 ```sh
 npm run extension:setup
 ```
 
-Installer membangun CLI dan mendaftarkan native host untuk pengguna saat ini. Pada macOS, manifest ditulis ke:
+Lalu di Chrome harian:
 
-```text
-~/Library/Application Support/Google/Chrome/NativeMessagingHosts/id.sakuranovel.epub.json
-```
+1. Buka `chrome://extensions` dan aktifkan **Developer mode**.
+2. Klik **Load unpacked / Muat yang belum dipaketkan**.
+3. Pilih folder `ekstensi` proyek ini dan pin **Sakura EPUB — Local Bridge**.
 
-Pada Linux: `~/.config/google-chrome/NativeMessagingHosts/id.sakuranovel.epub.json`. Default data tetap `~/.sakuranovel-epub`.
+Installer tersedia untuk macOS/Linux dengan Google Chrome. Native host Windows dan lokasi registrasi Chromium/Chrome for Testing belum didukung. Public key pada `manifest.json` menjaga ID ekstensi tetap sama; jangan mengubahnya.
 
-Untuk direktori data lain:
+## Hubungkan ke CLI
 
-```sh
-npm run extension:setup -- /path/data-privat
-```
-
-Gunakan `--data-dir /path/data-privat` yang sama pada setiap command CLI. Hanya satu konfigurasi native host aktif per pengguna; menjalankan installer dengan direktori lain mengganti konfigurasinya. Tutup job CLI sebelum mengubah konfigurasi. Setelah memindahkan proyek atau mengganti lokasi Node, jalankan installer lagi.
-
-**Versi bridge ini mendukung macOS/Linux.** Windows membutuhkan packaging executable native host dan belum didukung installer ini. Instalasi di mesin pengguna tidak dijalankan otomatis oleh coding agent.
-
-## 2. Pasang ekstensi
-
-1. Buka `chrome://extensions` pada profil Chrome harian yang bisa membuka situs.
-2. Aktifkan **Developer mode**.
-3. Klik **Load unpacked / Muat yang belum dipaketkan**.
-4. Pilih folder `ekstensi` di proyek ini.
-5. Pin **Sakura EPUB — Local Bridge** agar tombolnya mudah dibuka.
-
-`manifest.json` menyertakan public key untuk menjaga ID ekstensi tetap sama; jangan menghapus/mengubah key. Installer menghitung ID dari key ini dan membatasi native host hanya untuk ID tersebut. Tidak ada private key dalam proyek.
-
-## 3. Uji koneksi tanpa scraping
-
-Jalankan dari terminal:
+Untuk uji koneksi:
 
 ```sh
 node dist/cli.js extension-check
 ```
 
-Kemudian:
-
-1. Buka tab SakuraNovel di Chrome harian.
-2. Klik ikon ekstensi, lalu **Hubungkan tab ini**.
-3. Terminal seharusnya menampilkan `[OK] Native Messaging terhubung`.
-
-Pemeriksaan hanya menguji komunikasi dan domain tab, tanpa membaca HTML atau mengakses jaringan. Setelah tes selesai, CLI memutuskan koneksi; buka kembali popup untuk status terbaru. Hubungkan lagi saat menjalankan job berikutnya.
-
-## 4. Gunakan dengan scraper
-
-Langsung jalankan:
+Untuk scan sampai EPUB:
 
 ```sh
-node dist/cli.js plan "https://sakuranovel.id/series/a-regressors-tale-of-cultivation/" --browser extension
-node dist/cli.js run "https://sakuranovel.id/series/a-regressors-tale-of-cultivation/" --browser extension
+node dist/cli.js finish \
+  "https://sakuranovel.id/series/a-regressors-tale-of-cultivation/" \
+  --browser extension \
+  -o ./output/a-regressors-tale-of-cultivation.epub
 ```
 
-Setiap job: tunggu pesan `[CONNECT]`, pilih tab SakuraNovel, lalu klik **Hubungkan tab ini**. Jika diperlukan, selesaikan order review seperti adapter sebelumnya. Koneksi ini memakai pipeline audit, cache, snapshot, validasi dan EPUB yang sama. Tidak diperlukan file izin atau konfirmasi CLI tambahan.
+Setelah `[CONNECT]`, buka tab SakuraNovel yang akan dipakai, klik ikon ekstensi, lalu **Hubungkan tab ini**. Pemeriksaan koneksi selesai dan memutuskan koneksi setelah `[OK]`; hubungkan lagi untuk job berikutnya.
 
-CLI mengoperasikan tab yang dipilih dan mengganti URL-nya secara sequential. Jangan memakai tab itu untuk aktivitas lain selama job. Tab lain tidak dipilih atau dioperasikan. Snapshot hanya dibaca dari domain SakuraNovel; redirect ke domain lain menghentikan job. Saat challenge muncul, CLI mengamati DOM tab yang sama tanpa reload atau navigasi baru. Anda menyelesaikan verifikasi sendiri. Closed tab, disconnect, atau Ctrl+C menghentikan pekerjaan; cache valid sebelumnya tetap ada. Menutup CLI tidak menutup Chrome harian Anda.
+`finish` memindai dari prolog/awal sampai akhir. Metadata dan konten valid disimpan pada kunjungan yang sama; cache valid dilewati saat resume. Tab yang dipilih akan berganti URL selama job. Tab lain tidak dioperasikan. Ctrl+C, **Putuskan**, atau menutup tab menghentikan job dan menyisakan cache valid; Chrome harian tidak ditutup oleh CLI.
 
-Untuk ilustrasi pada CDN lain, tambahkan `--asset-host nama-cdn.example` pada command CLI. Popup menyediakan **Izin ilustrasi tambahan** untuk memberikan izin browser kepada hostname yang sama. Aset diambil tanpa cookies, redirect ditolak, MIME/ukuran diperiksa, dan konten divalidasi lagi di CLI. Gambar yang membutuhkan login/cookies atau host yang belum diberikan izin akan gagal secara eksplisit.
+Jika challenge muncul, selesaikan sendiri pada tab terhubung. Ekstensi tidak menyelesaikan challenge otomatis dan tidak menjamin Cloudflare menerima sesi ini.
+
+## Direktori data dan update
+
+Default data directory adalah `~/.sakuranovel-epub`. Untuk lokasi lain:
+
+```sh
+npm run extension:setup -- /path/data-privat
+node dist/cli.js extension-check --data-dir /path/data-privat
+```
+
+Gunakan `--data-dir` yang sama pada job berikutnya. Satu konfigurasi native host aktif per pengguna; setup dengan lokasi baru mengganti konfigurasi tersebut. Hentikan job sebelum setup ulang. Jalankan setup lagi jika lokasi proyek atau executable Node berubah.
+
+Setelah perubahan file ekstensi, klik **Reload** di `chrome://extensions` dan hubungkan tab kembali. Untuk perubahan CLI saja, cukup hentikan job, build dan mulai ulang; tidak perlu memasang ulang ekstensi.
+
+## Permission dan ilustrasi
+
+Permission tetap: Native Messaging, scripting, activeTab dan observasi webRequest. Host awal hanya `https://sakuranovel.id/*`. Tidak ada permission cookies atau debugger, penyalinan profil atau perubahan fingerprint.
+
+Versi 0.2.0 mengamati status HTTP dan `Retry-After` dokumen pada tab terhubung. Header lain tidak diteruskan ke CLI. Reload untuk retry hanya diminta CLI pada HTTP sementara sesuai budget; challenge menunggu tindakan manual tanpa reload otomatis.
+
+Untuk ilustrasi CDN lain, tambahkan `--asset-host cdn.example.com` pada command CLI. Di popup, buka **Izin ilustrasi tambahan**, isi hostname yang sama, lalu berikan izin browser. Host tambahan bersifat opsional dan spesifik. Aset diambil tanpa cookies, tanpa redirect, dengan batas ukuran dan pemeriksaan MIME.
 
 ## Troubleshooting
 
-- **Native host terputus:** pastikan CLI sedang menunggu koneksi; jalankan `extension:setup`, lalu reload ekstensi dan coba hubungkan lagi.
-- **Specified native messaging host not found:** periksa installer dijalankan pada OS/user dan Google Chrome yang sama. Chromium/Chrome for Testing memakai lokasi host berbeda dan belum ditangani installer ini.
-- **ID mismatch:** reload folder asli dengan key yang sama; jalankan installer lagi.
-- **Tab ditolak:** pilih tab HTTPS `sakuranovel.id`, bukan Chrome settings atau domain lain.
-- **Masih challenge:** tidak ada jaminan transport ekstensi menyelesaikan challenge. Stop bila akses ditolak; jangan reload berulang.
-- **Run keluar 4:** periksa domain, redirect, penolakan situs atau host ilustrasi. Tidak ada lagi pemeriksaan file izin.
+| Masalah                           | Tindakan                                                                       |
+| --------------------------------- | ------------------------------------------------------------------------------ |
+| Native host tidak ditemukan       | Jalankan `npm run extension:setup` dari root proyek, reload ekstensi           |
+| Native host terputus              | Pastikan CLI sedang menunggu `[CONNECT]`, lalu hubungkan lagi                  |
+| ID mismatch                       | Load folder dengan public key asli; setup ulang host                           |
+| Tab ditolak                       | Pilih tab HTTPS `sakuranovel.id`, bukan halaman settings/domain lain           |
+| File izin diminta                 | Build dan mulai ulang CLI terbaru; versi sekarang tidak memakai access-records |
+| Masih challenge                   | Periksa halaman dan selesaikan manual; hentikan bila situs menolak             |
+| Host ilustrasi ditolak            | Cocokkan `--asset-host` dan hostname yang diberi izin di popup                 |
+| Proses terlihat memakai alur lama | Ctrl+C, `npm run build`, jalankan ulang command yang sama tanpa `--refresh`    |
 
-Untuk melepas native host, hapus manifest `id.sakuranovel.epub.json` dari lokasi di atas dan hapus ekstensi melalui Chrome. Hapus folder `native-host` dan file `extension-token` di data directory jika tidak dipakai lagi. Jangan membagikan token, profil, chapter cache, atau hasil EPUB privat.
+Lokasi manifest native host:
 
-## Batas pengujian
+- macOS: `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/id.sakuranovel.epub.json`
+- Linux: `~/.config/google-chrome/NativeMessagingHosts/id.sakuranovel.epub.json`
 
-Protocol framing, autentikasi socket lokal, proses native host nyata dengan peer sintetis, disconnect/cancellation, binding tab, domain guard, dan pause/resume adapter diuji otomatis. Pengguna sudah memasang ekstensi dan mengonfirmasi `extension-check` berhasil. Pengambilan seri live belum diverifikasi.
-
-## Update versi 0.2.0
-
-Reload ekstensi di `chrome://extensions` setelah update, lalu hubungkan tab kembali. Versi ini memakai permission `webRequest` hanya untuk mengamati status HTTP dan `Retry-After` pada dokumen tab SakuraNovel yang terhubung. Hanya status dan Retry-After diteruskan; cookie/header lain tidak diekspor. Workflow `finish` di CLI dapat menjalankan inspeksi, smoke dan collection berurutan dalam satu koneksi. Jika diminta retry HTTP sementara, reload dibatasi budget CLI; challenge tidak di-reload otomatis.
+Untuk uninstall, hapus ekstensi dari Chrome serta manifest host di atas. Folder `native-host` dan file `extension-token` dalam data directory dapat dihapus setelah tidak dipakai. Jangan membagikan token, profil atau cache pribadi.
