@@ -31,3 +31,60 @@ export function base64(bytes) {
     binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(binary);
 }
+
+// Self-contained so Chrome can serialize this function into the bound page's isolated world.
+export async function downloadAsset(input, credentials = 'omit') {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 45000);
+  try {
+    const url = new URL(input);
+    if (
+      url.protocol !== 'https:' ||
+      url.username ||
+      url.password ||
+      url.port ||
+      (credentials === 'same-origin' && url.origin !== globalThis.location?.origin)
+    )
+      return { ok: false, code: 4 };
+    const response = await fetch(url.href, {
+      credentials,
+      redirect: 'error',
+      signal: abort.signal,
+    });
+    if (!response.ok)
+      return {
+        ok: false,
+        status: response.status,
+        retryAfter: response.headers.get('retry-after') ?? undefined,
+      };
+    const mime = response.headers.get('content-type') ?? '';
+    if (!/^image\/(png|jpeg|webp|gif|avif)(;|$)/i.test(mime)) return { ok: false, code: 1 };
+    const reader = response.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > 20 * 1024 * 1024) {
+        await reader.cancel();
+        return { ok: false, code: 1 };
+      }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.length;
+    }
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 8192)
+      binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    return { ok: true, mime, base64: btoa(binary) };
+  } catch {
+    return { ok: false, code: 1 };
+  } finally {
+    clearTimeout(timer);
+  }
+}

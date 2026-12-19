@@ -19,6 +19,25 @@ export async function openWebsiteSource(
   log: Log,
   signal: AbortSignal,
 ) {
+  const browser = createBrowserSession(url, home, options, checkpoint, log, signal);
+  const source = new SakuraSource(url, browser, root);
+  try {
+    await browser.open();
+    return source;
+  } catch (error) {
+    await source.close().catch(() => {});
+    throw error;
+  }
+}
+
+export function createBrowserSession(
+  url: string,
+  home: string,
+  options: BrowserOptions,
+  checkpoint: JobCheckpoint,
+  log: Log,
+  signal: AbortSignal,
+) {
   const access = browserPolicy(url, options.assetHost);
   let previous = checkpoint.state;
   const Browser = options.browser === 'extension' ? ExtensionBrowser : VisibleBrowser;
@@ -35,12 +54,5 @@ export async function openWebsiteSource(
     },
     signal,
   );
-  const source = new SakuraSource(url, browser, root);
-  try {
-    await browser.open();
-    return source;
-  } catch (error) {
-    await source.close().catch(() => {});
-    throw error;
-  }
+  return browser;
 }

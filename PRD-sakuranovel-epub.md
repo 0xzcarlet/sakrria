@@ -4,19 +4,25 @@ Diperbarui 19 Desember 2026. Dokumen ini merangkum kontrak produk saat ini setel
 
 ## Tujuan dan scope
 
-CLI desktop lokal menerima satu URL seri SakuraNovel atau manifest HTML/XHTML lokal, lalu menghasilkan satu EPUB 3 per seri. Urutan dan kelengkapan lebih diutamakan daripada kecepatan. Bahasa dan narasi mengikuti sumber; tidak ada translasi, ringkasan, upload atau redistribusi otomatis.
+CLI desktop lokal menerima satu URL seri SakuraNovel atau manifest HTML/XHTML lokal, lalu menghasilkan satu EPUB 3 per seri. Urutan dan kelengkapan lebih diutamakan daripada kecepatan. Bahasa dan narasi mengikuti sumber; tidak ada translasi, ringkasan, upload ke layanan eksternal atau redistribusi otomatis. Katalog menyimpan metadata dan narasi ke PostgreSQL yang dikonfigurasi pengguna.
 
-Stack: Node.js 24+, TypeScript strict/ESM, Commander, Cheerio, Playwright, fflate, fast-xml-parser, Sharp, node:test dan tsx. Storage memakai JSON dan file lokal, tanpa server database atau layanan eksternal.
+Stack: Node.js 24+, TypeScript strict/ESM, Commander, Cheerio, Playwright, fflate, fast-xml-parser, Sharp, node:test dan tsx. Workflow EPUB memakai JSON/file lokal. Modul katalog memakai PostgreSQL melalui node-postgres dan file gambar WebP, dengan konfigurasi DATABASE_URL di .env.
 
 Target Chrome harian memakai ekstensi Manifest V3 + Native Messaging pada macOS/Linux. Playwright dengan browser terlihat dan importer offline tetap tersedia. Native host Windows belum didukung.
 
 ## Arsitektur dan perluasan
 
-Implementasi memakai satu proses dengan modul `novel`, `sources`, `browser`, `content`, `scraping`, `storage`, `jobs` dan `epub`. `interfaces/cli` menangani interaksi terminal; `app` mengoordinasikan workflow dan memasang adapter. Aturan order/evidence terpisah dari parsing situs, browser dan penyimpanan.
+Implementasi memakai satu proses dengan modul `novel`, `sources`, `browser`, `content`, `scraping`, `storage`, `jobs`, `epub` dan `catalog`. `interfaces/cli` menangani interaksi terminal; `app` mengoordinasikan workflow dan memasang adapter. Aturan order/evidence terpisah dari parsing situs, browser dan penyimpanan.
 
 Service menerima port penyimpanan, sumber, aset dan output melalui dependency injection. Collection terpisah dari ekspor; modul baru dapat mengumpulkan data tanpa membuat EPUB. Adapter filesystem tetap memakai format cache/identitas yang sama. Entrypoint `dist/cli.js` dan `dist/native-host.js` tetap tersedia. Tes arsitektur melarang dependensi modul menuju app/CLI, akses IO langsung pada service bisnis dan circular imports.
 
-Perluasan yang diminta berikutnya adalah katalog PostgreSQL beserta metadata lengkap dan sinkronisasi banyak seri. Tahap tersebut belum diimplementasikan: perlu model katalog tersendiri, perluasan parser/fixture, migrasi, upsert/transaksi dan job sync. Genre, deskripsi dan tanggal terbit hanya disimpan bila tersedia di sumber; tanggal terbit harus dibedakan dari waktu scraping. Rencana dan referensi teknis ada di [README](README.md#struktur-kode-dan-penambahan-modul).
+Modul katalog PostgreSQL menyimpan novel/chapter/genre/tag dan cover WebP melalui catalog:sync, catalog:import dan catalog:crawl. Metadata lengkap diparse dari HTML seri/chapter pengguna; daftar novel diparse dari fixture daftar A–Z aktual; tahun terbit karya, waktu posting/edit situs dan waktu scraping disimpan terpisah. Model katalog mendukung beberapa situs dalam satu database melalui sources/source_id; identitas slug dan taxonomy diisolasi per situs. Adapter/browser yang tersedia tetap SakuraNovel. Schema terinci di [desain database](docs/database-design.md). Katalog hanya menyimpan gambar cover dari halaman judul; gambar dalam chapter diabaikan tanpa diunduh. Konten hanya diganti setelah validasi; pengambilan ulang melanjutkan chapter complete dan tidak menghapus isi lama jika gagal. Daftar aktual memuat 360 URL seri unik pada satu snapshot; angka tersebut tidak di-hardcode. Queue halaman katalog persisten dan eksekusi live seluruh seri masih merupakan batasan.
+
+## Sinkronisasi katalog incremental
+
+Katalog membandingkan inventory per URL/ID dan status konten, bukan hanya count atau judul. Judul yang inventory-nya identik dan semua chapter complete dilewati tanpa membuka halaman chapter. Chapter baru/pending/gagal serta metadata chapter yang berubah diambil selektif; data yang hilang dari daftar tidak dihapus otomatis. Marker perubahan metadata bertahan saat interupsi sebelum pengambilan ulang isi. Edit narasi tanpa perubahan metadata inventory memerlukan --refresh.
+
+Crawl melanjutkan judul berikutnya setelah unchanged/complete dan setelah kegagalan data/parser per judul. Gangguan global DB/browser, penolakan akses eksplisit dan interupsi menghentikan proses. Laporan atomik menyimpan progres tiap chapter/judul dan daftar kegagalan; run terbatas diberi status limited/partial. Penyimpanan inventory memakai bulk upsert dan lookup status satu kali per judul.
 
 ## Kontrak workflow
 
@@ -81,6 +87,6 @@ Perluasan yang diminta berikutnya adalah katalog PostgreSQL beserta metadata len
 
 ## Verifikasi dan batasan
 
-Automated tests memakai fixture sintetis. Cakupan mencakup order/dual-number/gap, evidence/review basi, discovery/pagination, sanitizer/aset, native host/socket, HTTP/retry, challenge, interupsi/resume, scan berurutan, duplikasi isi, ZIP/XML/nav-spine dan atomic publish. Ringkasan hasil aktual ada di README.
+Automated tests memakai fixture sintetis dan HTML lokal pengguna. Cakupan mencakup order/dual-number/gap, evidence/review basi, discovery/pagination, sanitizer/aset, native host/socket, HTTP/retry, challenge, interupsi/resume, scan berurutan, duplikasi isi, ZIP/XML/nav-spine dan atomic publish. Ringkasan hasil aktual ada di README.
 
-Di luar scope: SaaS, web UI, REST API publik, DB server dan batch banyak seri (tahap berikutnya), translasi AI, bypass challenge, publikasi eksternal dan deployment ke e-reader. Kompatibilitas perangkat Bigme serta kelengkapan upstream perlu pemeriksaan nyata tersendiri.
+Di luar scope: SaaS, web UI, REST API publik, translasi AI, bypass challenge, publikasi eksternal dan deployment ke e-reader. Kompatibilitas perangkat Bigme serta kelengkapan upstream perlu pemeriksaan nyata tersendiri.

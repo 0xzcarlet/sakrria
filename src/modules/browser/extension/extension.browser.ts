@@ -5,7 +5,7 @@ import { assert } from '../../../shared/errors.js';
 import { canonical } from '../../../shared/urls.js';
 import { sleep, httpError, retry } from '../../../shared/runtime.js';
 import { sourceUrl } from '../../sources/sakuranovel/url.js';
-import type { BrowserPolicy } from '../policy.js';
+import { validateAssetUrl, type BrowserPolicy } from '../policy.js';
 import type { BrowserSession } from '../ports.js';
 export class ExtensionBrowser implements BrowserSession {
   private last = 0;
@@ -91,17 +91,7 @@ export class ExtensionBrowser implements BrowserSession {
   }
 
   async asset(url: string) {
-    const u = new URL(url);
-    assert(
-      this.policy.assets.allowed &&
-        u.protocol === 'https:' &&
-        !u.username &&
-        !u.password &&
-        !u.port &&
-        this.policy.assets.hosts.includes(u.hostname),
-      'Aset belum diizinkan untuk host ini.',
-      4,
-    );
+    validateAssetUrl(url, this.policy);
     return retry(
       async () => {
         await this.pace();

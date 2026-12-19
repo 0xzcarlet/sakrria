@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { registerCatalogCommands } from './catalog.js';
 import { Command, CommanderError, InvalidArgumentError, Option } from 'commander';
 import { mkdir, chmod } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
@@ -168,6 +169,7 @@ cli
       process.removeListener('SIGTERM', stop);
     }
   });
+registerCatalogCommands(cli);
 try {
   await cli.parseAsync();
 } catch (e: unknown) {

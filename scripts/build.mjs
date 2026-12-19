@@ -1,4 +1,4 @@
-import { rm } from 'node:fs/promises';
+import { cp, rm } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -15,3 +15,10 @@ const result = spawnSync(
 );
 if (result.error) throw result.error;
 process.exitCode = result.status ?? 1;
+
+if (result.status === 0)
+  await cp(
+    new URL('src/modules/catalog/migrations/', root),
+    new URL('dist/modules/catalog/migrations/', root),
+    { recursive: true },
+  );

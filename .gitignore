@@ -6,7 +6,9 @@ output/
 /browser/
 /cache/
 /assets/
+/examples/
 reports/
 .env*
+!.env.example
 *.tmp
 .tools/

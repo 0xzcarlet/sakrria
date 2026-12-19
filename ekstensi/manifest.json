@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Sakura EPUB \u2014 Local Bridge",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Hubungkan satu tab SakuraNovel ke CLI lokal melalui Native Messaging.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAo1t1C0F69Wgfrk+ccv7ZAxp/dWyuZs72uBFdRMMuUODWaqs5Aek0X1HoJiuk8RnnbcPqQW7hzbSVnuI3RDyxFyJma5u/YtSYkyovlq/7hJNE0HB0rWrIHz6mCNCGFiAx9rlZKEdDQlYLqekgH82mTElkDTtNI6w5UysaZIFVhENH9HMwROvE3jUksX5bplfKbqTsU4kLoC/2xb7RVAh9cXWbY/kVjmirDK2RLBIvjC9m3J91Wu/dL2lPtVT4dibQJa2TUflv958By7+scRu1gWYLT4zJ/Iy1CjUYeQhSpUNQI8dyMt2oUuCjBxhsbPGjU9FAHG0zTs9bXSrzFN26GwIDAQAB",
   "permissions": ["nativeMessaging", "scripting", "activeTab", "webRequest"],

@@ -1,0 +1,203 @@
+import { load } from 'cheerio';
+import { plainText } from '../content/plain-text.js';
+import { xml } from '../../shared/xml.js';
+import { sanitize, contentHash } from '../content/sanitizer.js';
+import { audit, manifest, ordered } from '../novel/order.js';
+import { AppError } from '../../shared/errors.js';
+import type { Log } from '../../shared/logging.js';
+import type { CatalogRepository, CatalogSource, CatalogAssetStore } from './ports.js';
+import type { CatalogChapter, StoredContent } from './models.js';
+import type { SyncResult } from './sync-state.js';
+import { validateSnapshot, validateStoredContent } from './validation.js';
+export interface SyncOptions {
+  refresh?: boolean;
+  metadataOnly?: boolean;
+  limitChapters?: number;
+  signal?: AbortSignal;
+  chapterUrls?: Set<string>;
+  onProgress?: (progress: {
+    saved: number;
+    skipped: number;
+    pending: number;
+    needed: number;
+  }) => Promise<void>;
+}
+export class CatalogSyncService {
+  constructor(
+    private readonly repository: CatalogRepository,
+    private readonly source: CatalogSource,
+    private readonly assets: CatalogAssetStore,
+    private readonly log: Log,
+  ) {}
+  async sync(url: string, options: SyncOptions = {}): Promise<SyncResult> {
+    const check = () => {
+      if (options.signal?.aborted)
+        throw new AppError('Scraping diinterupsi; jalankan ulang untuk resume.', 130);
+    };
+    check();
+    const snapshot = await this.source.discover(url);
+    validateSnapshot(snapshot);
+    const previous = await this.repository.getSyncState(snapshot.novel.id);
+    const known = new Map(previous?.chapters.map((c) => [c.id, c]) ?? []);
+    const currentIds = new Set(previous?.chapters.filter((c) => c.current).map((c) => c.id) ?? []);
+    const sourceIds = new Set(snapshot.chapters.map((c) => c.id));
+    const changedIds = new Set(
+      snapshot.chapters
+        .filter((ref) => {
+          const old = known.get(ref.id);
+          return (
+            old &&
+            (old.url !== ref.url ||
+              old.rawLabel !== ref.rawLabel ||
+              old.listedDate !== ref.listed_published_date)
+          );
+        })
+        .map((c) => c.id),
+    );
+    const added = snapshot.chapters.filter((c) => !currentIds.has(c.id)).length;
+    const removed = [...currentIds].filter((id) => !sourceIds.has(id)).length;
+    const needsFetch = (id: string) =>
+      options.refresh ||
+      !known.get(id)?.complete ||
+      known.get(id)?.retryRequired ||
+      changedIds.has(id);
+    const pendingIds = new Set(
+      snapshot.chapters.filter((c) => !known.get(c.id)?.complete).map((c) => c.id),
+    );
+    const retryCount = snapshot.chapters.filter((c) => known.get(c.id)?.retryRequired).length;
+    this.log(
+      `[DIFF] source ${snapshot.chapters.length} | stored ${currentIds.size} | added ${added} | changed ${changedIds.size} | removed ${removed} | pending ${pendingIds.size} | retry ${retryCount}`,
+    );
+    // Reuse the existing sanitizer; synopsis has no dependency on external images.
+    if (snapshot.novel.description_text) {
+      const synopsis = await sanitize(
+        snapshot.novel.description_html ?? `<p>${xml(snapshot.novel.description_text)}</p>`,
+        url,
+        {
+          add: async () => {
+            throw new AppError('Gambar sinopsis tidak diharapkan.');
+          },
+        },
+      );
+      snapshot.novel.description_html = synopsis.content;
+    }
+    let cover = null;
+    if (snapshot.novel.cover_source_url) {
+      try {
+        cover =
+          previous?.coverSourceUrl === snapshot.novel.cover_source_url &&
+          previous.cover &&
+          (await this.assets.verify(previous.cover))
+            ? previous.cover
+            : await this.assets.put(snapshot.novel.cover_source_url);
+      } catch (error) {
+        check();
+        this.log(
+          `[WARNING] Cover tidak tersimpan${error instanceof AppError ? `: ${error.message}` : '; gambar gagal diproses/disimpan'}. Metadata tetap diambil.`,
+        );
+      }
+    }
+    check();
+    await this.repository.saveInventory(snapshot, cover);
+    this.log(
+      `[CATALOG] ${snapshot.chapters.length} chapter | ${snapshot.novel.genres.length} genre | ${snapshot.novel.tags.length} tag`,
+    );
+    const result = {
+      discovered: snapshot.chapters.length,
+      saved: 0,
+      skipped: 0,
+      added,
+      changed: changedIds.size,
+      removed,
+      pending: pendingIds.size,
+      remaining: 0,
+    };
+    if (options.metadataOnly) return { ...result, status: 'metadata_only' };
+    const selected = snapshot.chapters.filter(
+      (ref) => !options.chapterUrls || options.chapterUrls.has(ref.url),
+    );
+    const work = new Set(selected.filter((c) => needsFetch(c.id)).map((c) => c.id));
+    result.skipped = selected.length - work.size;
+    if (!work.size) {
+      const unchanged = previous && !added && !removed && !changedIds.size && !pendingIds.size;
+      this.log(
+        unchanged
+          ? '[SKIP SERIES] Inventory identik dan seluruh chapter complete; lanjut judul berikutnya.'
+          : '[CACHE] Tidak ada chapter terpilih yang perlu diunduh.',
+      );
+      return {
+        ...result,
+        status: unchanged ? 'unchanged' : pendingIds.size ? 'partial' : 'complete',
+      };
+    }
+    // Use source-derived reading candidates even when metadata/order needs further review.
+    const m = manifest({ sourceUrl: url, title: snapshot.novel.title }, snapshot.chapters);
+    const candidates = snapshot.orderVerified ? ordered(m) : audit(m).candidate;
+    const refs = new Map(snapshot.chapters.map((ref) => [ref.id, ref]));
+    for (const [position, candidate] of candidates.entries()) {
+      check();
+      const ref = refs.get(candidate.id)!;
+      if (!work.has(ref.id)) continue;
+      if (options.limitChapters !== undefined && result.saved >= options.limitChapters) break;
+      const reason = options.refresh
+        ? 'refresh'
+        : !known.has(ref.id)
+          ? 'new'
+          : changedIds.has(ref.id)
+            ? 'metadata_changed'
+            : known.get(ref.id)?.retryRequired
+              ? 'retry'
+              : 'pending';
+      this.log(`[FETCH] ${ref.id.slice(0, 12)} | reading position ${position + 1} | ${reason}`);
+      try {
+        const content = await this.readChapter(ref);
+        check();
+        validateStoredContent(content);
+        await this.repository.saveContent(snapshot.novel.id, ref, content);
+        result.saved++;
+        pendingIds.delete(ref.id);
+        this.log(`[SAVED] ${result.saved}/${work.size} needed | ${result.skipped} cached`);
+      } catch (error) {
+        const message =
+          error instanceof AppError ? error.message : 'Pengambilan/validasi chapter gagal.';
+        await this.repository.recordFailure(ref.id, message).catch(() => {});
+        throw error;
+      }
+      await options.onProgress?.({
+        saved: result.saved,
+        skipped: result.skipped,
+        pending: pendingIds.size,
+        needed: work.size,
+      });
+    }
+    return {
+      ...result,
+      pending: pendingIds.size,
+      remaining: work.size - result.saved,
+      status: pendingIds.size || work.size > result.saved ? 'partial' : 'complete',
+    };
+  }
+  private async readChapter(ref: CatalogChapter): Promise<StoredContent> {
+    const page = await this.source.chapter(ref);
+    const $ = load(page.raw.html, {}, false);
+    // Catalog content is text-only. Remove illustrations before URL validation or fetching.
+    $('img,picture').remove();
+    const normalized = await sanitize($.html(), ref.url, {
+      add: async () => {
+        throw new AppError('Gambar chapter tidak boleh diunduh oleh katalog.');
+      },
+    });
+    return {
+      title: page.title,
+      content_html: normalized.content,
+      content_text: plainText(normalized.content),
+      content_hash: contentHash(normalized.content, normalized.assets),
+      source_published_at: page.source_published_at,
+      source_updated_at: page.source_updated_at,
+      uploader_name: page.uploader_name,
+      source_prev_url: page.raw.prev ?? null,
+      source_next_url: page.raw.next ?? null,
+      images: [],
+    };
+  }
+}

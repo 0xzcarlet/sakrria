@@ -219,9 +219,15 @@ test('extension worker binds one tab, rejects off-domain navigation and ignores 
       onUpdated: listeners,
       onRemoved: listeners,
     },
+    permissions: { contains: async () => true },
     scripting: {
       executeScript: async (opts: any) => {
         a.equal(opts.target.tabId, 7);
+        if (opts.func?.name === 'downloadAsset') {
+          a.equal(opts.world, 'ISOLATED');
+          a.deepEqual(opts.args, ['https://sakuranovel.id/cover.png', 'same-origin']);
+          return [{ result: { ok: true, mime: 'image/png', base64: 'AQID' } }];
+        }
         reads++;
         return [{ result: { url, html: '<main>Fixture only</main>' } }];
       },
@@ -265,6 +271,14 @@ test('extension worker binds one tab, rejects off-domain navigation and ignores 
   a.equal(reads, 1);
   a.equal(replies.at(-1).result.http.status, 429);
   a.equal(replies.at(-1).result.http.retryAfter, '70');
+  const image = await request({
+    id: 4,
+    method: 'asset',
+    params: { url: 'https://sakuranovel.id/cover.png' },
+  });
+  a.equal(image.ok, true);
+  a.equal(image.result.base64, 'AQID');
+  a.equal(reads, 1);
   a.ok(!JSON.stringify(replies).includes('SECRET_COOKIE'));
   await popup('disconnect');
   portHandler({

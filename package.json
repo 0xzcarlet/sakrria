@@ -30,18 +30,26 @@
     "format:check": "prettier --check src test scripts ekstensi",
     "format": "prettier --write src test scripts ekstensi",
     "browser:manual": "node --import tsx scripts/browser-manual.ts",
-    "extension:setup": "npm run build && node --import tsx scripts/install-extension-host.ts"
+    "extension:setup": "npm run build && node --import tsx scripts/install-extension-host.ts",
+    "db:check": "node dist/cli.js db:check",
+    "db:migrate": "node dist/cli.js db:migrate",
+    "catalog:sync": "node dist/cli.js catalog:sync",
+    "catalog:import": "node dist/cli.js catalog:import",
+    "catalog:crawl": "node dist/cli.js catalog:crawl",
+    "test:postgres": "npm run build && node scripts/test-postgres.mjs"
   },
   "dependencies": {
     "cheerio": "1.2.0",
     "commander": "14.0.3",
     "fast-xml-parser": "5.12.1",
     "fflate": "0.8.4",
+    "pg": "8.23.1",
     "playwright": "1.66.0",
     "sharp": "0.35.6"
   },
   "devDependencies": {
     "@types/node": "24.19.5",
+    "@types/pg": "8.23.1",
     "prettier": "3.10.3",
     "tsx": "4.23.16",
     "typescript": "5.9.3"

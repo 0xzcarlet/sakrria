@@ -107,3 +107,29 @@ test('verification waits through partial DOM and resumes only when ready', async
   a.ok(resumed);
   a.equal(i, 2);
 });
+
+test('asset URL policy gives actionable host errors without leaking paths, credentials or signed query strings', async () => {
+  const { browserPolicy, validateAssetUrl } = await import('../src/modules/browser/policy.js');
+  const policy = browserPolicy('https://sakuranovel.id/series/example/');
+  a.throws(
+    () => validateAssetUrl('https://images.example.com/private-image.png?token=SECRET', policy),
+    (error: unknown) => {
+      a.ok(error instanceof AppError);
+      a.equal(error.exitCode, 4);
+      a.match(error.message, /--asset-host images\.example\.com/);
+      a.doesNotMatch(error.message, /private-image|SECRET|token=/);
+      return true;
+    },
+  );
+  const allowed = browserPolicy('https://sakuranovel.id/series/example/', ['images.example.com']);
+  a.equal(
+    validateAssetUrl('https://images.example.com/image.webp', allowed).hostname,
+    'images.example.com',
+  );
+  a.throws(() => validateAssetUrl('http://images.example.com/image.png', allowed), /HTTPS/);
+  a.throws(
+    () => validateAssetUrl('https://user:SECRET@images.example.com/image.png', allowed),
+    (error: unknown) => error instanceof AppError && !error.message.includes('SECRET'),
+  );
+  a.throws(() => validateAssetUrl('data:image/png;base64,SECRET', allowed), /HTTPS/);
+});

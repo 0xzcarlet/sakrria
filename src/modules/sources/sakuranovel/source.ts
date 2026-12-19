@@ -4,6 +4,10 @@ import { assert } from '../../../shared/errors.js';
 import { manifest, inventoryHash, approve } from '../../novel/order.js';
 import type { BrowserSession } from '../../browser/ports.js';
 import { parseSeries, parseChapter, parseEvidence } from './parser.js';
+import { parseNovelMetadata, parseDate } from './catalog-parser.js';
+import { load } from 'cheerio';
+import { sourceUrl } from './url.js';
+import type { NovelMetadata } from '../../catalog/models.js';
 import { savePageDiagnostics } from '../diagnostics.js';
 import type { Source } from '../ports.js';
 export class SakuraSource implements Source {
@@ -26,6 +30,14 @@ export class SakuraSource implements Source {
     private diagnosticsRoot?: string,
   ) {}
   async discover() {
+    return (await this.discoverDetails()).manifest;
+  }
+  async discoverDetails(catalog = false) {
+    let metadata: NovelMetadata | undefined;
+    const dates = new Map<
+      string,
+      { listed_published_raw: string | null; listed_published_date: string | null }
+    >();
     let next: string | undefined = this.url;
     const seen = new Set<string>(),
       ids = new Set<string>(),
@@ -38,9 +50,21 @@ export class SakuraSource implements Source {
         'Pagination berulang/melewati safety limit; inventory incomplete.',
       );
       seen.add(next);
-      const page: ReturnType<typeof parseSeries> = await this.readPage(next, 'series', (h) =>
-        parseSeries(h, next!, refs.length),
-      );
+      const page: ReturnType<typeof parseSeries> = await this.readPage(next, 'series', (h) => {
+        const parsed = parseSeries(h, next!, refs.length);
+        if (catalog) {
+          if (!metadata) metadata = parseNovelMetadata(h, this.url);
+          const $ = load(h);
+          $('.series-chapterlists a[href]').each((_, n) => {
+            const raw = $(n).find('.date').text().trim() || null;
+            dates.set(sourceUrl(new URL($(n).attr('href')!, next!).href), {
+              listed_published_raw: raw,
+              listed_published_date: parseDate(raw),
+            });
+          });
+        }
+        return parsed;
+      });
       if (meta)
         assert(
           meta.title === page.title && meta.author === page.author,
@@ -84,7 +108,7 @@ export class SakuraSource implements Source {
     m.discovery = this.lastDiscovery;
     m.sourceStatus = meta.sourceStatus;
     m.inventoryFingerprint = inventoryHash(m);
-    return approve(m);
+    return { manifest: approve(m), metadata, dates };
   }
   lastDiscovery = { duplicateUrls: 0, pages: 0 };
   async chapter(ref: ChapterRef) {
@@ -96,7 +120,7 @@ export class SakuraSource implements Source {
       ),
     );
   }
-  private async readPage<T>(
+  async readPage<T>(
     url: string,
     stage: 'series' | 'chapter',
     parse: (html: string) => T,

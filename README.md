@@ -1,6 +1,6 @@
 # sakuranovel-epub
 
-CLI lokal untuk mengumpulkan seri SakuraNovel menjadi **satu EPUB 3**, dengan audit urutan, ilustrasi offline, checkpoint dan resume. Teks mengikuti sumber; tidak ada translasi atau ringkasan.
+CLI lokal untuk mengumpulkan seri SakuraNovel menjadi **satu EPUB 3**, dengan audit urutan, ilustrasi offline, checkpoint dan resume. Modul katalog juga menyimpan metadata dan isi chapter ke PostgreSQL dengan cover novel WebP. Teks mengikuti sumber; tidak ada translasi atau ringkasan.
 
 Panduan ekstensi: [ekstensi/README.md](ekstensi/README.md). Spesifikasi: [PRD-sakuranovel-epub.md](PRD-sakuranovel-epub.md).
 
@@ -166,6 +166,89 @@ Contoh manifest:
 
 `author`, `cover`, dan metadata `rights` opsional. Default selector isi `#chapter-content`; selector harus menunjuk satu kontainer utuh. File, gambar dan symlink harus berada dalam direktori manifest. Importer tidak mengakses jaringan. Gabungkan bagian chapter yang dipaginasi sebelum import.
 
+## Katalog PostgreSQL: mulai langsung
+
+Konfigurasi tersedia di [.env.example](.env.example); simpan sebagai `.env` pada direktori proyek jika belum ada. CLI membaca `.env` otomatis, sedangkan environment yang sudah diekspor memiliki prioritas. Desain tabel dan tipe data ada di [docs/database-design.md](docs/database-design.md).
+
+Untuk database lokal, nyalakan Docker Desktop/OrbStack lalu:
+
+```sh
+docker compose up -d postgres
+npm run build
+npm run db:check
+npm run db:migrate
+```
+
+Compose menyediakan PostgreSQL 18 pada `127.0.0.1:5432`, database/user `sakuranovel`, password pengembangan `sakuranovel_dev`, dan volume persisten. `.env.example` sudah cocok dengan konfigurasi ini. Jika port tersebut dipakai PostgreSQL lain, sesuaikan port Compose dan DATABASE_URL. Schema hanya dipasang melalui `db:migrate`, bukan otomatis ketika scraping. Jangan mengubah file migrasi yang sudah terpasang; tambahkan migrasi berikutnya.
+
+| Konfigurasi           | Fungsi                                                                                           |
+| --------------------- | ------------------------------------------------------------------------------------------------ |
+| `DATABASE_URL`        | Koneksi `postgresql://user:password@host:port/database`; percent-encode karakter khusus password |
+| `DATABASE_SSL`        | `disable` untuk lokal; `verify-full` untuk server TLS dengan verifikasi sertifikat               |
+| `DATABASE_SSL_CA`     | Path CA tambahan jika diperlukan server TLS                                                      |
+| `PGPOOL_MAX`          | Ukuran pool 1–50, default 4                                                                      |
+| `CATALOG_STORAGE_DIR` | Root file WebP; default `./.sakuranovel-epub/catalog`, dapat diubah lewat `--storage-dir`        |
+
+Jika memakai PostgreSQL yang sudah tersedia, cukup isi DATABASE_URL dengan database yang telah dibuat. Jangan gabungkan parameter SSL pada URL dengan DATABASE_SSL; konfigurasi memakai satu sumber pengaturan TLS. File `.env` diabaikan Git. Untuk mencadangkan katalog, simpan database **dan** direktori WebP.
+
+### Satu database untuk beberapa situs novel
+
+Katalog memakai satu database dengan tabel `sources`. Setiap novel, genre dan tag memiliki `source_id`; chapter mengikuti sumber dari novel induknya. Unique slug novel dan primary key taxonomy berlaku **per situs**, sehingga dua situs boleh mempunyai slug/judul/genre yang sama tanpa menimpa data masing-masing. Foreign key gabungan mencegah genre/tag suatu situs dipasangkan ke novel situs lain. Novel yang sama di dua situs tetap dua listing; belum ada penggabungan karya lintas situs.
+
+Migrasi `002_sources.sql` menambahkan sumber SakuraNovel dan mengisi source_id pada data lama, tanpa mengganti ID, menghapus isi atau mengunduh ulang chapter. Untuk proyek yang sudah dipakai, jalankan `npm run build` lalu `npm run db:migrate` sebelum scraping berikutnya. Migrasi 001 tetap utuh. Nama database boleh tetap `sakuranovel`; nama tersebut tidak membatasi situs yang dapat ditampung. `.env` dan database pengguna tidak diganti otomatis.
+
+Untuk menambahkan situs berikutnya, implementasikan adapter `CatalogSource` yang menghasilkan snapshot dengan `source: { id, name, base_url }`, metadata, inventory dan isi chapter. Service sinkronisasi, repository PostgreSQL dan WebP tetap dipakai bersama. URL novel/chapter/taxonomy harus berasal dari origin sumbernya; CDN gambar dapat berbeda sesuai policy adapter. Pemilihan adapter/browser untuk situs baru perlu ditambahkan secara eksplisit; command/browser yang tersedia sekarang masih khusus SakuraNovel.
+
+### Coba tanpa mengakses situs
+
+Kedua HTML yang disediakan dapat langsung diimpor:
+
+```sh
+npm run catalog:import -- "examples/page title novel.html" "examples/page detail novel.html"
+```
+
+Hasil fixture: **1 novel, 46 metadata chapter, 5 genre, 17 tag, cover WebP, dan isi chapter 43**. Sebanyak 45 chapter lainnya tetap pending karena HTML-nya belum disertakan. Import ulang tidak menggandakan data; chapter complete dilewati. Script HTML simpanan tidak dieksekusi dan importer tidak mengakses jaringan. Cover lokal harus tetap berada dalam direktori HTML; gambar di dalam chapter diabaikan tanpa diunduh atau dibaca dari file.
+
+### Scraping satu seri lewat Chrome yang sudah terpasang
+
+```sh
+npm run catalog:sync -- "https://sakuranovel.id/series/a-regressors-tale-of-cultivation/" --browser extension
+```
+
+Saat `[CONNECT]`, buka popup Sakura EPUB di Chrome lalu **Hubungkan tab ini**, sama seperti alur EPUB. Instalasi ekstensi/native host yang sudah ada dipakai ulang. Challenge diselesaikan manual pada tab yang sama. Tidak ada file izin tambahan.
+
+Discovery menyimpan metadata novel, genre/tag dan seluruh inventory terlebih dahulu, kemudian mengambil isi dalam urutan kandidat baca sumber. ID berasal dari URL canonical, sehingga perbedaan nama novel pada judul chapter tidak memindahkan kepemilikan seri. Bila urutan belum terbukti, `order_status=needs_review` dan `sequence_index=NULL`; konten boleh dikoleksi, tetapi database tidak mengklaim urutan verified. Hanya cover dari halaman judul novel yang diunduh sebagai WebP. Gambar/picture di dalam chapter dibuang sebelum pemrosesan URL, tanpa mengambil data dari CDN gambar tersebut.
+
+Untuk percobaan singkat, tambahkan `--limit-chapters 2`. Untuk metadata saja, gunakan `--metadata-only`; cover tetap diunduh. Ctrl+C menyisakan chapter complete. Jalankan command yang sama untuk resume; tambahkan `--refresh` untuk sengaja mengambil ulang konten. Metadata diperbarui setiap discovery, dan konten terbaru menggantikan versi lama hanya setelah validasi berhasil. Resume tidak memeriksa atau mengunduh ulang ilustrasi chapter lama. Pada catalog:sync, kegagalan menghentikan job dengan exit nonzero; konten lama tidak dihapus. Penanganan batch catalog:crawl dijelaskan di bawah.
+
+### Jelajahi banyak novel
+
+```sh
+npm run catalog:crawl -- --browser extension --limit-novels 2 --limit-chapters 2
+```
+
+Setelah uji kecil, hilangkan kedua limit untuk memproses seluruh daftar yang terdeteksi. Default halaman awal adalah `https://sakuranovel.id/daftar-novel/`, sesuai link Novel di HTML contoh. Crawler mengikuti link seri dan pagination yang terlihat, satu seri/chapter pada satu waktu. Struktur asing, pagination ambigu/loop, atau load-more yang belum didukung menghentikan proses. Saat dijalankan ulang, crawler mulai discovery katalog dari awal, lalu melewati isi complete; belum ada antrian posisi halaman yang persisten.
+
+**Daftar terverifikasi dari HTML pengguna:** `examples/daftar sakura novel .html` memuat 360 URL seri unik pada snapshot ini. Navigasi A–Z hanya anchor dalam satu halaman; tidak ada pagination/load-more pada file tersebut. Parser hanya membaca `.novellist-blc ul > li > a.series`, mempertahankan urutan daftar, mengabaikan link menu/related di luar blok, dan menghapus duplikat berdasarkan URL canonical. Judul sama dengan URL berbeda tetap menjadi seri terpisah. Angka 360 bukan konstanta program. Tes memakai HTML daftar aktual, tetapi eksekusi crawling live seluruh seri belum dibuktikan.
+
+Kebijakan cover-only berlaku pada pengambilan baru dan `--refresh`. Chapter complete lama tetap dilewati saat resume; bila ingin menghapus tag gambar lama dari isinya, ambil ulang dengan `--refresh`. Referensi ilustrasi chapter dihapus saat isi baru tersimpan, sedangkan file gambar lama tidak dihapus otomatis.
+
+### Sinkronisasi incremental dan laporan crawl
+
+Setiap judul tetap membuka daftar chapter terbaru, lalu membandingkan URL/ID, label, tanggal daftar dan status konten dengan database. Jumlah sama saja belum cukup untuk menyatakan sama: URL bisa diganti atau ada chapter pending. Nomor/judul bukan primary key.
+
+- Inventory identik dan seluruh chapter complete menghasilkan `[SKIP SERIES]`; tidak ada halaman chapter dibuka. Metadata novel tetap diperbarui, cover lama dipakai ulang jika URL sama dan hash file masih valid.
+- Chapter baru, pending/gagal, atau label/tanggal yang berubah masuk daftar kerja; chapter lain dilewati. Count sama tetapi URL diganti tetap terdeteksi sebagai added/removed. Inventory menyusut tidak menghapus konten lama; membership terkini dilihat dari last_seen_at terhadap metadata_scraped_at.
+- Jika metadata berubah, marker pengambilan ulang disimpan sebelum membaca isi. Interupsi di tengah proses tidak membuat konten lama dianggap sudah diperbarui. Marker dibersihkan setelah isi baru berhasil disimpan.
+- Log `[DIFF]` menampilkan jumlah source/stored/added/changed/removed/pending; `[SAVED]` menunjukkan progres hanya untuk chapter yang perlu diambil. `--refresh` tetap memaksa pengambilan ulang isi.
+- Perubahan narasi yang tidak mengubah URL, label atau tanggal daftar tidak bisa dideteksi dari inventory saja; gunakan `--refresh` untuk memeriksa ulang kasus tersebut.
+
+`CatalogCrawlService` memproses judul satu per satu. Judul unchanged/complete langsung diikuti judul berikutnya. Kegagalan parser/metadata suatu judul dicatat dan crawler melanjutkan judul selanjutnya; job berakhir dengan exit 1 bila ada judul gagal. Chapter yang sempat tersimpan tetap aman. Gangguan global seperti database terputus, schema rusak, browser terputus, penolakan akses eksplisit atau Ctrl+C menghentikan job, bukan mengulang judul tanpa batas. Challenge tetap menunggu penyelesaian manual di tab Chrome.
+
+Laporan terbaru ada di `<CATALOG_STORAGE_DIR>/crawl-report.json`, dan riwayat tiap run pada `crawl-reports/<startedAt>.json`. Progres diperbarui setiap chapter dan judul, termasuk saved/cached/pending, judul yang sedang berjalan, daftar kegagalan dan status akhir. Run dengan limit ditandai limited/partial; tidak mengklaim seluruh katalog lengkap. Resume memulai discovery katalog dari awal dan melewati konten yang sudah lengkap.
+
+File cover katalog tersimpan pada `<CATALOG_STORAGE_DIR>/assets/<sha256>.webp` dengan konversi lossless, orientasi normal, tanpa resize. Database menyimpan path relatif, dimensi dan hash. Pipeline EPUB tetap memakai PNG/cache lokal semula; command katalog tidak membuat EPUB dan tidak mengubah cache EPUB yang ada.
+
 ## Struktur kode dan penambahan modul
 
 Aplikasi memakai satu proses dengan modul terpisah. CLI menangani argumen, signal dan process lock; workflow aplikasi mengoordinasikan service. Service menerima interface melalui dependency injection, sehingga pengumpulan data dapat dipakai tanpa mengekspor EPUB.
@@ -185,6 +268,7 @@ src/
     storage/                   # JobRepository, validasi cache, adapter filesystem dan lock
     jobs/                      # checkpoint dan pemeriksaan status
     epub/                      # ExportService, builder, validator dan adapter output
+    catalog/                   # model/port, sync, WebP, PostgreSQL dan migrasi
   shared/                      # error, hash, URL, XML, logging dan utilitas IO
 ```
 
@@ -210,21 +294,11 @@ Import factory dari `src/app/composition.ts` saat mengembangkan modul. `source` 
 
 `npm run build` membersihkan hasil kompilasi `dist` sebelum membangun ulang agar file modul lama tidak tertinggal. Nama command, jalur native host, format JSON cache dan ID tetap kompatibel; cache pengguna tidak dimigrasikan atau dibersihkan oleh build.
 
-### Tahap berikutnya: katalog PostgreSQL
+### Pemakaian service katalog
 
-Refactor ini belum menambahkan database atau crawler seluruh situs. Parser saat ini masih mengekstrak metadata untuk kebutuhan EPUB; genre, deskripsi lengkap dan tanggal publikasi belum menjadi kontrak katalog.
+`CatalogCrawlService` mengatur transisi judul, penanganan kegagalan dan laporan; `CatalogSyncService` menerima port repository, source dan asset store, sehingga dapat diuji tanpa browser atau PostgreSQL. Adapter PostgreSQL memakai satu pool dan query berparameter; transaksi memakai satu client untuk inventory/relasi dan penyimpanan chapter/aset. `SakuraCatalogSource` memakai discovery, audit, parser chapter dan pembacaan halaman/diagnostik yang sama dengan EPUB. Sanitizer yang sama mendukung WebP secara eksplisit untuk katalog; mode default PNG tetap berlaku bagi EPUB. Pengambilan chapter katalog menyaring semua img/picture sebelum sanitizer dan menyimpan images kosong.
 
-Urutan implementasi modul berikutnya:
-
-1. Tetapkan model katalog novel/chapter/genre serta provenance URL sumber. Bedakan tanggal terbit dari waktu pengambilan (`scrapedAt`); nilai yang tidak tersedia tetap `null`.
-2. Perluas parser dengan fixture halaman aktual untuk judul, judul alternatif, deskripsi, genre, author, status, cover, tanggal terbit/update dan metadata lain yang memang ditampilkan.
-3. Tambahkan repository katalog dan adapter PostgreSQL dengan migrasi, unique key sumber, upsert idempoten dan transaksi. Konfigurasi/pool/query database ditempatkan di satu adapter; query memakai parameter.
-4. Tambahkan service sinkronisasi yang memakai ulang browser/source, mengatur pagination katalog, checkpoint, retry dan resume banyak seri. Simpan metadata/konten melalui repository katalog tanpa mewajibkan EPUB.
-5. Uji sinkronisasi berulang, perubahan metadata, tanggal hilang, transaksi gagal dan pemulihan job sebelum crawl penuh.
-
-`JobRepository` saat ini menyimpan snapshot operasional EPUB. Katalog PostgreSQL memerlukan kontrak tersendiri untuk relasi novel/genre/chapter, pencarian dan pembaruan lintas snapshot.
-
-Dasar pemisahan service dan adapter mengikuti [Ports and Adapters oleh Alistair Cockburn](https://alistair.cockburn.us/hexagonal-architecture). Rencana adapter database mengikuti dokumentasi resmi node-postgres tentang [struktur modul database](https://node-postgres.com/guides/project-structure) dan [parameterized queries](https://node-postgres.com/features/queries).
+Dasar pemisahan service dan adapter mengikuti [Ports and Adapters](https://alistair.cockburn.us/hexagonal-architecture). Adapter database mengikuti dokumentasi node-postgres tentang [struktur modul](https://node-postgres.com/guides/project-structure), [query berparameter](https://node-postgres.com/features/queries), dan [transaksi satu client](https://node-postgres.com/features/transactions).
 
 ## Pengembangan dan bukti pengujian
 
@@ -234,18 +308,23 @@ npm test
 npm run build
 npm run format:check
 npm run test:browser
+npm run test:postgres
 EPUBCHECK_JAR=/path/epubcheck.jar npm run test:epubcheck
 ```
 
-`test:browser` memerlukan Google Chrome dan desktop; request fixture diintersep lokal. `test:epubcheck` membutuhkan Java dan jar resmi. Semua automated tests menggunakan konten sintetis, tanpa akses otomatis ke SakuraNovel.
+`test:postgres` memerlukan binari initdb/pg_ctl di PATH; script membuat PostgreSQL sementara, menguji schema terisolasi, lalu menghentikan instance. Alternatif: set TEST_DATABASE_URL ke server tes; suite membuat dan membersihkan schema sendiri. Tes DB dilewati oleh npm test biasa dan dijalankan terpisah melalui test:postgres.
+
+`test:browser` memerlukan Google Chrome dan desktop; request fixture diintersep lokal. `test:epubcheck` membutuhkan Java dan jar resmi. Automated tests memakai fixture sintetis dan HTML lokal pengguna, tanpa akses otomatis ke SakuraNovel.
 
 Bukti terakhir yang sudah dijalankan pada macOS, Node 24:
 
-- **51/51 tes lulus**, check/build/format lulus.
+- Regresi penuh terakhir sebelum perubahan incremental: **61 tes lulus** melalui npm test. Verifikasi incremental terbaru: **17 tes terarah dan 2 tes PostgreSQL lulus**; check/build/format lulus. Tes PostgreSQL dijalankan terpisah melalui test:postgres.
 - Tes scan berurutan, satu kunjungan per chapter, cache/resume dan pemulihan evidence lulus.
 - Batas modul/circular imports serta collection, resume dan ekspor melalui repository memory diuji; collection dapat berjalan tanpa publikasi EPUB.
 - Native Messaging nyata dengan peer sintetis, HTTP/Retry-After, binding tab, challenge manual sintetis dan SIGINT diuji.
+- Katalog: parsing HTML seri/chapter serta daftar aktual 360 seri, impor CLI, resume, rollback, batas varchar/tanggal, reorder, cover WebP/dedup dan pengabaian ilustrasi chapter diuji pada PostgreSQL lokal 14. Migrasi memakai SQL yang kompatibel PostgreSQL 14+; Compose menargetkan 18. Alur CLI → ekstensi sintetis → PostgreSQL juga diuji tanpa situs live.
 - EPUB sintetis 1.200 chapter dengan cover/ilustrasi lolos EPUBCheck 5.4.0 tanpa error/warning.
+- Uji katalog live pada database novelem: Osananajimi ga hoshī… selesai 43/43 chapter, 3 genre, 10 tag, dan cover WebP. Seluruh hash/teks/urutan/tanggal chapter serta file cover diverifikasi; gambar chapter tidak disimpan. Laporan lokal: output/catalog-verification-osananajimi-ga-hoshi.json.
 - Native Messaging dan discovery live 838 entri pada satu snapshot sudah berhasil. Jumlah tersebut bukan konstanta program atau bukti seluruh isi sudah valid.
 
 EPUB full seri live belum dinyatakan selesai dan lolos checker. Reader desktop/Bigme fisik serta eksekusi aktual Windows/Linux belum disertifikasi di lingkungan ini. Native host Windows belum didukung. Untuk Bigme, pindahkan EPUB valid melalui USB lalu periksa TOC dan chapter awal/tengah/akhir.

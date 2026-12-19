@@ -1,4 +1,4 @@
-import { HOST, siteUrl, assetUrl, base64 } from './core.js';
+import { HOST, siteUrl, assetUrl, downloadAsset } from './core.js';
 let port = null,
   tabId = null,
   queue = Promise.resolve(),
@@ -91,52 +91,34 @@ async function loaded(id) {
   });
 }
 async function asset(input) {
-  await tab();
+  const activeTab = await tab();
   const u = assetUrl(input);
   if (!(await chrome.permissions.contains({ origins: [`${u.origin}/*`] })))
     throw Object.assign(new Error('Izin host ilustrasi belum diberikan melalui popup.'), {
       code: 4,
     });
-  const abort = new AbortController(),
-    timer = setTimeout(() => abort.abort(), 45000);
-  try {
-    const response = await fetch(u.href, {
-      credentials: 'omit',
-      redirect: 'error',
-      signal: abort.signal,
+  let result;
+  if (u.origin === new URL(activeTab.url).origin) {
+    const injected = await chrome.scripting.executeScript({
+      target: { tabId },
+      world: 'ISOLATED',
+      func: downloadAsset,
+      args: [u.href, 'same-origin'],
     });
-    if (!response.ok)
-      throw Object.assign(new Error('Ilustrasi tidak tersedia.'), {
-        status: response.status,
-        retryAfter: response.headers.get('retry-after') ?? undefined,
-      });
-    const mime = response.headers.get('content-type') ?? '';
-    if (!/^image\/(png|jpeg|webp|gif|avif)(;|$)/i.test(mime))
-      throw new Error('MIME ilustrasi tidak valid.');
-    const reader = response.body.getReader(),
-      chunks = [];
-    let total = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.length;
-      if (total > 20 * 1024 * 1024) {
-        await reader.cancel();
-        throw new Error('Ilustrasi terlalu besar.');
-      }
-      chunks.push(value);
-    }
-    const bytes = new Uint8Array(total);
-    let offset = 0;
-    for (const c of chunks) {
-      bytes.set(c, offset);
-      offset += c.length;
-    }
-    return { mime, base64: base64(bytes) };
-  } finally {
-    clearTimeout(timer);
+    result = injected[0]?.result;
+  } else {
+    result = await downloadAsset(u.href, 'omit');
   }
+  await tab();
+  if (!result?.ok)
+    throw Object.assign(new Error('Ilustrasi tidak tersedia atau tidak valid.'), {
+      code: result?.code ?? 1,
+      status: result?.status,
+      retryAfter: result?.retryAfter,
+    });
+  return { mime: result.mime, base64: result.base64 };
 }
+
 async function execute(message, connection) {
   if (!connection || port !== connection) return;
   if (!Number.isSafeInteger(message?.id) || message.id < 1) return;

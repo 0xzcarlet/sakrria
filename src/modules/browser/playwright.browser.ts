@@ -8,7 +8,7 @@ import { canonical } from '../../shared/urls.js';
 import { exists } from '../../shared/filesystem.js';
 import { httpError, retry, sleep } from '../../shared/runtime.js';
 import { sourceUrl } from '../sources/sakuranovel/url.js';
-import type { BrowserPolicy } from './policy.js';
+import { validateAssetUrl, type BrowserPolicy } from './policy.js';
 import { waitForPage, pageState } from './verification.js';
 import type { BrowserSession } from './ports.js';
 export class VisibleBrowser implements BrowserSession {
@@ -129,17 +129,7 @@ export class VisibleBrowser implements BrowserSession {
     );
   }
   async asset(url: string) {
-    const u = new URL(url);
-    assert(
-      this.policy.assets.allowed &&
-        u.protocol === 'https:' &&
-        !u.username &&
-        !u.password &&
-        !u.port &&
-        this.policy.assets.hosts.includes(u.hostname),
-      'Ilustrasi belum diizinkan atau host tidak disetujui.',
-      4,
-    );
+    validateAssetUrl(url, this.policy);
     assert(this.context, 'Browser belum dibuka.');
     return retry(
       async () => {

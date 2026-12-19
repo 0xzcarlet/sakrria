@@ -19,6 +19,7 @@ export async function sanitize(
   html: string,
   base: string,
   manager: ContentAssets,
+  imageFormat: 'png' | 'webp' = 'png',
 ): Promise<{ content: string; assets: Asset[] }> {
   const $ = load(html, {}, false),
     assets: Asset[] = [];
@@ -36,7 +37,9 @@ export async function sanitize(
     if (tag === 'img') {
       const src = node.attribs['data-src'] || node.attribs.src;
       assert(src, 'Ilustrasi tanpa sumber.');
-      const asset = await manager.add(new URL(src, base).href);
+      const asset = await manager.add(new URL(src, base).href, {
+        altText: node.attribs.alt ?? null,
+      });
       assets.push(asset);
       return `<img src="${asset.path}" alt="${xml(node.attribs.alt ?? 'Ilustrasi')}" />`;
     }
@@ -49,10 +52,10 @@ export async function sanitize(
   };
   let content = '';
   for (const n of $.root().contents().toArray()) content += await render(n);
-  validateContent(content);
+  validateContent(content, imageFormat);
   return { content, assets: [...new Map(assets.map((a) => [a.path, a])).values()] };
 }
-export function validateContent(content: string) {
+export function validateContent(content: string, imageFormat: 'png' | 'webp' = 'png') {
   assert(typeof content === 'string' && content.trim(), 'Chapter kosong.', 5);
   assert(
     XMLValidator.validate(`<root>${content}</root>`) === true,
@@ -85,7 +88,7 @@ export function validateContent(content: string) {
       assert(
         n.tagName === 'img' &&
           ['src', 'alt'].includes(key) &&
-          (key !== 'src' || /^assets\/[a-f0-9]{64}\.png$/.test(value)),
+          (key !== 'src' || new RegExp(`^assets/[a-f0-9]{64}\\.${imageFormat}$`).test(value)),
         'Atribut cache tidak aman.',
         5,
       );
