@@ -211,7 +211,7 @@ Kriteria penerimaan fixture: satu novel dengan author 에르훗, tahun 2023, tot
 
 ## Antrean worker (migrasi 003)
 
-`crawl_runs` memakai UUID, source_id varchar(63), start_url varchar(2048), options jsonb dan state varchar(24). Timestamp memakai timestamptz(3); last_error varchar(1024). Partial unique index membatasi satu run discovering/running/paused per sumber. Coordinator UUID dan leased_until melindungi takeover; next_request_at menyimpan jadwal limiter sumber. Options mengikat scope resume, sedangkan jumlah worker boleh berubah.
+`crawl_runs` memakai UUID, source_id varchar(63), start_url varchar(2048), options jsonb dan state varchar(24). Timestamp memakai timestamptz(3); last_error varchar(1024). Partial unique index membatasi satu run discovering/running/paused per sumber. Coordinator UUID dan leased_until melindungi takeover; next_request_at menyimpan cooldown sumber (Retry-After/backoff) yang bertahan saat resume; jeda normal disimpan per worker dalam memori, sehingga request antar worker dapat berjalan bersamaan. Options mengikat scope resume, sedangkan jumlah worker boleh berubah.
 
 `crawl_jobs` memakai UUID, run_id/source_id, novel_url varchar(2048), ordinal integer, state varchar(24), worker_id varchar(63), lease_version bigint, failure_count smallint, progress jsonb dan timestamp lease/heartbeat/retry. Unique (run_id,source_id,novel_url) menghapus duplikat; partial unique (source_id,novel_url) membatasi satu job running/waiting_verification. Claim memakai FOR UPDATE SKIP LOCKED. Tidak ada transaksi yang menunggu network/browser.
 

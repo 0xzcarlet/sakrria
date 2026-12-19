@@ -40,7 +40,7 @@ function options(cmd: Command) {
     )
     .option(
       '--delay-ms <n>',
-      'Jeda minimum 3000 ms',
+      'Jeda minimum 3000 ms per worker',
       (v: string) => {
         const n = positive(v);
         if (n < 3000) throw new InvalidArgumentError('Minimal 3000 ms.');
@@ -144,10 +144,12 @@ async function execute(
   let pool: Pool | undefined, release: (() => Promise<void>) | undefined;
   const abort = new AbortController();
   const stop = () => {
+    if (abort.signal.aborted) return;
+    console.log('[STOP] Menghentikan worker dan melepas lease; tunggu sampai proses selesai.');
     abort.abort();
   };
-  process.once('SIGINT', stop);
-  process.once('SIGTERM', stop);
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
   try {
     loadConfiguration();
     const config = workerConfiguration(kind === 'crawl' ? (opts.workers ?? 1) : 1);
@@ -188,7 +190,13 @@ async function execute(
       home,
       storage,
       pool,
-      options: { ...opts, workers: config.workers, maxWorkers: config.maxWorkers, chapterUrls },
+      options: {
+        ...opts,
+        workers: config.workers,
+        maxWorkers: config.maxWorkers,
+        maxConcurrentRequests: config.maxConcurrentRequests,
+        chapterUrls,
+      },
       signal: abort.signal,
       log: console.log,
       savedBrowser,

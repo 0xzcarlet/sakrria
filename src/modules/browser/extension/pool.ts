@@ -36,7 +36,12 @@ export class ExtensionPool {
         );
       },
       this.signal,
-      { transport: this.transport, scope: () => undefined, limiter: this.limiter },
+      {
+        workerId: 'discovery',
+        transport: this.transport,
+        scope: () => undefined,
+        limiter: this.limiter,
+      },
     );
   }
   async init(count: number, limit: number, capable: boolean) {
@@ -90,6 +95,7 @@ export class ExtensionPool {
       },
       signal,
       {
+        workerId,
         transport: this.transport,
         scope: () => (this.pooled ? scope() : undefined),
         limiter: this.limiter,

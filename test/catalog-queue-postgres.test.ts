@@ -184,7 +184,7 @@ test(
 );
 
 test(
-  'compiled CLI with two Chrome channels stores four novels/two chapters each, then six-worker crawl skips complete content',
+  'compiled CLI dispatches five concurrent Chrome requests, stores ten chapters and skips them on six-worker crawl',
   { skip: !process.env.TEST_DATABASE_URL, timeout: 120000 },
   async (t) => {
     const { spawn } = await import('node:child_process');
@@ -218,7 +218,7 @@ test(
       separator +
       'options=' +
       encodeURIComponent(`-c search_path=${schema}`);
-    const novels = Array.from({ length: 4 }, (_, i) => `https://sakuranovel.id/series/pool-${i}/`);
+    const novels = Array.from({ length: 5 }, (_, i) => `https://sakuranovel.id/series/pool-${i}/`);
     const cover = await readFile('examples/page title novel_files/tang.jpg');
     const chapters = new Map<string, string>();
     const pages = new Map<string, string>([
@@ -250,7 +250,7 @@ test(
           '--workers',
           String(workers),
           '--limit-novels',
-          '4',
+          '5',
           '--limit-chapters',
           '2',
           '--data-dir',
@@ -265,6 +265,7 @@ test(
             DATABASE_SSL: 'disable',
             PGPOOL_MAX: '10',
             CATALOG_MAX_WORKERS: '8',
+            CATALOG_MAX_CONCURRENT_REQUESTS: String(workers),
           },
           stdio: ['ignore', 'pipe', 'pipe'],
         },
@@ -277,6 +278,14 @@ test(
         visited: string[] = [],
         assets: string[] = [];
       let initialized = 0;
+      const firstRequests: Array<() => void> = [];
+      let batchReleased = false;
+      let batchTimer: ReturnType<typeof setTimeout> | undefined;
+      const releaseBatch = () => {
+        batchReleased = true;
+        clearTimeout(batchTimer);
+        for (const reply of firstRequests) reply();
+      };
       child.stderr.on('data', (c) => {
         errors += c;
       });
@@ -318,16 +327,22 @@ test(
               a.match(m.params.url, /\/cover-\d.jpg$/);
               response = { base64: cover.toString('base64'), mime: 'image/jpeg' };
             }
-            peer!.write(
-              frame({
-                id: m.id,
-                workerId: m.workerId,
-                jobId: m.jobId,
-                leaseVersion: m.leaseVersion,
-                ok: true,
-                result: response,
-              }),
-            );
+            const reply = () =>
+              peer!.write(
+                frame({
+                  id: m.id,
+                  workerId: m.workerId,
+                  jobId: m.jobId,
+                  leaseVersion: m.leaseVersion,
+                  ok: true,
+                  result: response,
+                }),
+              );
+            if (!batchReleased && m.method === 'navigate' && m.workerId) {
+              firstRequests.push(reply);
+              if (firstRequests.length === 1) batchTimer = setTimeout(releaseBatch, 2000);
+              if (firstRequests.length === 5) releaseBatch();
+            } else reply();
           }
         });
       });
@@ -339,17 +354,23 @@ test(
         });
         a.equal(exit, 0, errors + output);
         a.equal(initialized, 1);
+        a.equal(
+          firstRequests.length,
+          5,
+          'Five requests must arrive before any response is released',
+        );
         a.match(output, /\[DONE\]/);
         return { visited, assets };
       } finally {
         clearTimeout(timer);
+        clearTimeout(batchTimer);
         peer?.destroy();
         child.kill();
       }
     };
-    const first = await exercise(2);
-    a.equal(first.visited.filter((u) => chapters.has(u)).length, 8);
-    a.equal(first.assets.length, 4);
+    const first = await exercise(5);
+    a.equal(first.visited.filter((u) => chapters.has(u)).length, 10);
+    a.equal(first.assets.length, 5);
     for (const url of novels)
       a.deepEqual(
         first.visited.filter((u) => chapters.get(u) === url),
@@ -360,11 +381,11 @@ test(
         "SELECT (SELECT count(*)::int FROM novels) novels,(SELECT count(*)::int FROM chapters WHERE content_status='complete') complete,(SELECT count(*)::int FROM assets) covers,(SELECT count(*)::int FROM chapter_assets) illustrations",
       )
     ).rows[0];
-    a.deepEqual(counts, { novels: 4, complete: 8, covers: 1, illustrations: 0 });
+    a.deepEqual(counts, { novels: 5, complete: 10, covers: 1, illustrations: 0 });
     a.equal(
       (await pool.query('SELECT count(*)::int AS n FROM novels WHERE cover_asset_id IS NOT NULL'))
         .rows[0].n,
-      4,
+      5,
     );
     a.equal(
       (
@@ -372,7 +393,7 @@ test(
           'SELECT count(*)::int AS n FROM chapters WHERE source_published_at IS NOT NULL',
         )
       ).rows[0].n,
-      8,
+      10,
     );
     const second = await exercise(6);
     a.equal(second.visited.filter((u) => chapters.has(u)).length, 0);
@@ -380,7 +401,186 @@ test(
     a.equal(
       (await pool.query("SELECT count(*)::int AS n FROM crawl_jobs WHERE state='unchanged'"))
         .rows[0].n,
-      4,
+      5,
     );
+  },
+);
+
+test(
+  'npm Ctrl+C repeated during cleanup pauses active jobs and immediately resumes the same run',
+  { skip: !process.env.TEST_DATABASE_URL || process.platform === 'win32', timeout: 30000 },
+  async (t) => {
+    const { spawn } = await import('node:child_process');
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const net = await import('node:net');
+    const { frame, FrameDecoder } = await import('../src/modules/browser/extension/protocol.js');
+    const { bridgePath } = await import('../src/modules/browser/extension/transport.js');
+    const { temp } = await import('./helpers.js');
+    const root = await temp(t),
+      home = join(root, 'bridge');
+    await mkdir(home);
+    const token = 'c'.repeat(64);
+    await writeFile(join(home, 'extension-token'), token);
+    const schema = 'signal_test_' + randomUUID().replaceAll('-', '');
+    const admin = new Pool({ connectionString: process.env.TEST_DATABASE_URL });
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    const pool = new Pool({
+      connectionString: process.env.TEST_DATABASE_URL,
+      options: `-c search_path=${schema}`,
+    });
+    t.after(async () => {
+      await pool.end();
+      await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.end();
+    });
+    await migrate(pool);
+    const separator = process.env.TEST_DATABASE_URL!.includes('?') ? '&' : '?';
+    const connection =
+      process.env.TEST_DATABASE_URL +
+      separator +
+      'options=' +
+      encodeURIComponent(`-c search_path=${schema}`);
+    const signals = (pid: number, signal: NodeJS.Signals) => {
+      try {
+        process.kill(-pid, signal);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw e;
+      }
+    };
+    const launch = () =>
+      spawn(
+        'npm',
+        ['run', 'catalog:crawl', '--', '--workers', '2', '--data-dir', home, '--storage-dir', root],
+        {
+          detached: true,
+          env: {
+            ...process.env,
+            DATABASE_URL: connection,
+            DATABASE_SSL: 'disable',
+            PGPOOL_MAX: '4',
+            CATALOG_MAX_WORKERS: '2',
+            CATALOG_MAX_CONCURRENT_REQUESTS: '2',
+          },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      );
+    const first = launch();
+    let peer: import('node:net').Socket | undefined,
+      output = '',
+      errors = '',
+      blocked = 0;
+    let shutdown: Promise<void> | undefined;
+    const stopRepeatedly = async () => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query("SELECT id FROM crawl_runs WHERE state='running' FOR SHARE");
+        signals(first.pid!, 'SIGINT');
+        await new Promise((r) => setTimeout(r, 30));
+        signals(first.pid!, 'SIGINT');
+        await new Promise((r) => setTimeout(r, 120));
+        await client.query('COMMIT');
+      } finally {
+        await client.query('ROLLBACK').catch(() => {});
+        client.release();
+      }
+    };
+    const decoder = new FrameDecoder();
+    first.stderr.on('data', (chunk) => {
+      errors += chunk;
+    });
+    first.stdout.on('data', (chunk) => {
+      output += chunk;
+      if (peer || !output.includes('[CONNECT]')) return;
+      peer = net.createConnection(bridgePath(home));
+      peer.on('error', () => {});
+      peer.on('connect', () => peer!.write(frame({ type: 'hello', token })));
+      peer.on('data', (chunk) => {
+        for (const raw of decoder.push(chunk)) {
+          const m = raw as any;
+          if (!m.id) continue;
+          if (m.method === 'navigate' && m.workerId) {
+            if (++blocked === 2) shutdown = stopRepeatedly();
+            continue;
+          }
+          const result =
+            m.method === 'ping'
+              ? { capabilities: ['worker-pool-v1'] }
+              : m.method === 'navigate'
+                ? {
+                    url: m.params.url,
+                    html: '<main><h1>Novel List</h1><div class="novellist"><nav class="novellist-nav"><a href="#T">T</a></nav></div><div class="novellist-blc"><ul><li><a class="series" href="https://sakuranovel.id/series/test-a/">A</a></li><li><a class="series" href="https://sakuranovel.id/series/test-b/">B</a></li></ul></div></main>',
+                  }
+                : {};
+          peer!.write(
+            frame({
+              id: m.id,
+              workerId: m.workerId,
+              jobId: m.jobId,
+              leaseVersion: m.leaseVersion,
+              ok: true,
+              result,
+            }),
+          );
+        }
+      });
+    });
+    const timer = setTimeout(() => signals(first.pid!, 'SIGKILL'), 15000);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        first.once('error', reject);
+        first.once('close', () => resolve());
+      });
+      await shutdown;
+      a.equal(blocked, 2, output + errors);
+      a.match(output, /\[STOP\]/);
+      const run = (await pool.query('SELECT id,state,coordinator_id,leased_until FROM crawl_runs'))
+        .rows[0];
+      a.equal(run.state, 'paused', output + errors);
+      a.equal(run.coordinator_id, null);
+      a.equal(run.leased_until, null);
+      a.deepEqual(
+        (
+          await pool.query(
+            'SELECT state,failure_count,count(*)::int AS n FROM crawl_jobs GROUP BY state,failure_count',
+          )
+        ).rows,
+        [{ state: 'queued', failure_count: 0, n: 2 }],
+      );
+      // A new CLI must reach the connector immediately, without waiting for the 120-second lease.
+      const resumed = launch();
+      let nextOutput = '',
+        nextErrors = '',
+        interrupted = false;
+      const timeout = setTimeout(() => signals(resumed.pid!, 'SIGKILL'), 10000);
+      try {
+        resumed.stderr.on('data', (chunk) => {
+          nextErrors += chunk;
+        });
+        resumed.stdout.on('data', (chunk) => {
+          nextOutput += chunk;
+          if (!interrupted && nextOutput.includes('[CONNECT]')) {
+            interrupted = true;
+            signals(resumed.pid!, 'SIGINT');
+          }
+        });
+        await new Promise<void>((resolve, reject) => {
+          resumed.once('error', reject);
+          resumed.once('close', () => resolve());
+        });
+        a.equal(interrupted, true, nextOutput + nextErrors);
+        a.doesNotMatch(nextErrors, /masih aktif/);
+        const after = (await pool.query('SELECT id,state FROM crawl_runs')).rows;
+        a.deepEqual(after, [{ id: run.id, state: 'paused' }]);
+      } finally {
+        clearTimeout(timeout);
+        signals(resumed.pid!, 'SIGKILL');
+      }
+    } finally {
+      clearTimeout(timer);
+      peer?.destroy();
+      signals(first.pid!, 'SIGKILL');
+    }
   },
 );

@@ -2,13 +2,14 @@ import type { SourceLimiter } from '../source-limiter.js';
 import { ExtensionTransport, type WorkerScope } from './transport.js';
 import { waitForPage, pageState } from '../verification.js';
 import { type Log } from '../../../shared/logging.js';
-import { assert } from '../../../shared/errors.js';
+import { assert, AppError } from '../../../shared/errors.js';
 import { canonical } from '../../../shared/urls.js';
 import { sleep, httpError, retry } from '../../../shared/runtime.js';
 import { sourceUrl } from '../../sources/sakuranovel/url.js';
 import { validateAssetUrl, type BrowserPolicy } from '../policy.js';
 import type { BrowserSession } from '../ports.js';
 export interface ExtensionChannel {
+  workerId: string;
   transport: ExtensionTransport;
   scope: () => WorkerScope | undefined;
   limiter: SourceLimiter;
@@ -39,33 +40,53 @@ export class ExtensionBrowser implements BrowserSession {
     if (!this.channel) await this.transport.close();
   }
   private async pace() {
-    if (this.channel) return this.channel.limiter.permit(this.signal);
     await sleep(
       Math.max(0, Math.max(3000, this.delay, this.policy.minDelayMs) - (Date.now() - this.last)),
       this.signal,
     );
     this.last = Date.now();
   }
+  private async controlledRequest(method: 'navigate' | 'asset', params: unknown, backoff: number) {
+    const request = async () => {
+      try {
+        const data = await this.transport.request(method, params, this.channel?.scope());
+        if (method === 'navigate' && typeof data?.html === 'string') {
+          const state = pageState(data.html);
+          // Block new requests before releasing this slot when verification/access denial appears.
+          if (state !== 'normal' && this.channel)
+            this.channel.limiter.pause(this.channel.workerId, true);
+          if (state === 'normal' && data.http?.status >= 400)
+            throw httpError(data.http.status, data.http.retryAfter);
+        }
+        return data;
+      } catch (error) {
+        if (this.channel && error instanceof AppError && error.retryable)
+          await this.channel.limiter.cooldown(Math.max(backoff, error.retryAfter));
+        throw error;
+      }
+    };
+    if (this.channel) return this.channel.limiter.run(this.channel.workerId, request, this.signal);
+    await this.pace();
+    return request();
+  }
   async navigate(url: string, ready: (html: string) => boolean) {
     sourceUrl(url);
     let attempt = 0;
     return retry(
       async () => {
-        await this.pace();
-        let current = await this.transport.request(
+        const backoff = [5000, 15000, 45000][Math.min(attempt, 2)]!;
+        let current = await this.controlledRequest(
           'navigate',
           {
             url,
             ...(attempt++ > 0 ? { reload: true } : {}),
           },
-          this.channel?.scope(),
+          backoff,
         );
         assert(
           typeof current?.html === 'string' && typeof current?.url === 'string',
           'Respons halaman ekstensi tidak valid.',
         );
-        if (pageState(current.html) === 'normal' && current.http?.status >= 400)
-          throw httpError(current.http.status, current.http.retryAfter);
         let initial = true;
         return waitForPage(
           {
@@ -100,7 +121,6 @@ export class ExtensionBrowser implements BrowserSession {
       },
       this.log,
       async (ms) => {
-        await this.channel?.limiter.cooldown(ms);
         await sleep(ms, this.signal);
       },
     );
@@ -108,10 +128,11 @@ export class ExtensionBrowser implements BrowserSession {
 
   async asset(url: string) {
     validateAssetUrl(url, this.policy);
+    let attempt = 0;
     return retry(
       async () => {
-        await this.pace();
-        const data = await this.transport.request('asset', { url }, this.channel?.scope());
+        const backoff = [5000, 15000, 45000][Math.min(attempt++, 2)]!;
+        const data = await this.controlledRequest('asset', { url }, backoff);
         assert(
           typeof data?.base64 === 'string' &&
             data.base64.length <= 28 * 1024 * 1024 &&
@@ -124,7 +145,6 @@ export class ExtensionBrowser implements BrowserSession {
       },
       this.log,
       async (ms) => {
-        await this.channel?.limiter.cooldown(ms);
         await sleep(ms, this.signal);
       },
     );

@@ -20,8 +20,12 @@ export class CatalogWorkerPool {
     const workers: PoolWorker[] = [];
     let fatal: unknown;
     let beating = false;
+    let pauseTask: Promise<void> | undefined;
+    const pause = (message: string) => (pauseTask ??= this.deps.queue.pause(run, message));
     const stop = () => {
       controller.abort();
+      // Fence writes and release ownership even while browser cancellation is still pending.
+      void pause('Run diinterupsi.').catch(() => {});
       void this.deps.cancelAll?.().catch(() => {});
       for (const worker of workers) void worker.cancel().catch(() => {});
     };
@@ -126,7 +130,7 @@ export class CatalogWorkerPool {
       await Promise.allSettled(workers.map((w) => w.cancel()));
       await heartbeatTask;
       await this.deps.cancelAll?.().catch(() => {});
-      await this.deps.queue.pause(run, catalogErrorMessage(error));
+      await pause(catalogErrorMessage(error));
       await publish();
       throw error;
     } finally {

@@ -19,6 +19,31 @@ const result: SyncResult = {
 };
 test('worker limit comes from env, defaults to one and accepts more than five', () => {
   a.equal(workerConfiguration(undefined, {}).workers, 1);
+  a.equal(
+    workerConfiguration(6, { CATALOG_MAX_WORKERS: '8', PGPOOL_MAX: '8' }).maxConcurrentRequests,
+    6,
+  );
+  a.equal(
+    workerConfiguration(6, {
+      CATALOG_MAX_WORKERS: '8',
+      PGPOOL_MAX: '8',
+      CATALOG_MAX_CONCURRENT_REQUESTS: '2',
+    }).maxConcurrentRequests,
+    2,
+  );
+  a.equal(
+    workerConfiguration(2, {
+      CATALOG_MAX_WORKERS: '8',
+      PGPOOL_MAX: '8',
+      CATALOG_MAX_CONCURRENT_REQUESTS: '20',
+    }).maxConcurrentRequests,
+    2,
+  );
+  for (const n of ['0', '-1', 'bad', '1.5'])
+    a.throws(
+      () => workerConfiguration(1, { CATALOG_MAX_CONCURRENT_REQUESTS: n }),
+      /CATALOG_MAX_CONCURRENT_REQUESTS/,
+    );
   a.throws(() => workerConfiguration(2, {}), /CATALOG_MAX_WORKERS/);
   a.equal(workerConfiguration(6, { CATALOG_MAX_WORKERS: '8', PGPOOL_MAX: '8' }).workers, 6);
   a.throws(() => workerConfiguration(9, { CATALOG_MAX_WORKERS: '8', PGPOOL_MAX: '12' }));
@@ -29,14 +54,14 @@ test('worker limit comes from env, defaults to one and accepts more than five', 
   for (const value of ['0', '-1', '1.2', 'no', '9007199254740992'])
     a.throws(() => workerConfiguration(1, { CATALOG_MAX_WORKERS: value }));
 });
-test('source limiter spaces all workers globally and honors shared cooldown and verification', async () => {
-  let now = 100,
-    waits = 0;
-  const grants: number[] = [],
+test('per-worker pacing allows an immediate first request for each worker and preserves spacing across jobs', async () => {
+  let now = 100;
+  const starts: Array<[string, number]> = [],
     reservations: number[] = [];
   const limiter = new SourceLimiter(
     3000,
-    100,
+    6,
+    0,
     async (n) => {
       reservations.push(n);
     },
@@ -44,63 +69,92 @@ test('source limiter spaces all workers globally and honors shared cooldown and 
     () => now,
     async (ms) => {
       now += ms;
-      waits++;
     },
   );
-  await Promise.all(
-    Array.from({ length: 6 }, async () => {
-      await limiter.permit();
-      grants.push(now);
-    }),
-  );
-  a.equal(grants.length, 6);
+  const request = (worker: string) =>
+    limiter.run(worker, async () => {
+      starts.push([worker, now]);
+    });
+  await Promise.all(Array.from({ length: 6 }, (_, i) => request(`worker-${i + 1}`)));
   a.deepEqual(
-    reservations.map((n) => n - 3000),
-    [100, 3100, 6100, 9100, 12100, 15100],
+    starts.map(([, at]) => at),
+    Array(6).fill(100),
   );
+  await request('worker-1');
+  a.equal(starts.at(-1)![1], 3100);
+  await request('worker-2');
+  a.equal(starts.at(-1)![1], 3100);
+  a.deepEqual(reservations, []);
   await limiter.cooldown(7000);
-  await limiter.permit();
-  a.equal(now, 22100);
-  a.equal(reservations.length, 8);
-  a.ok(waits > 0);
-  let ticks = 0;
-  const paused = new SourceLimiter(
-    3000,
-    0,
-    undefined,
-    undefined,
-    () => now,
-    async (ms) => {
-      now += ms;
-      if (++ticks === 3) paused.pause('worker-1', false);
-    },
-  );
-  paused.pause('worker-1', true);
-  await paused.permit();
-  a.equal(ticks, 3);
-  paused.close();
-  await a.rejects(paused.permit(), /dibatalkan/);
+  await request('worker-3');
+  a.equal(starts.at(-1)![1], 10100);
+  a.deepEqual(reservations, [10100]);
 });
-test('cooldown arriving during persisted reservation cannot be overwritten', async () => {
-  let now = 0,
-    first = true;
+test('global verification, persisted cooldown and abort block new requests across workers', async () => {
+  let now = 100,
+    ticks = 0;
   const limiter = new SourceLimiter(
     3000,
-    0,
-    async () => {
-      if (first) {
-        first = false;
-        await limiter.cooldown(10000);
-      }
-    },
+    5,
+    1000,
+    undefined,
     undefined,
     () => now,
     async (ms) => {
       now += ms;
+      if (++ticks === 3) limiter.pause('worker-1', false);
     },
   );
-  await limiter.permit();
-  a.equal(now, 10000);
+  limiter.pause('worker-1', true);
+  let started = -1;
+  await limiter.run('worker-2', async () => {
+    started = now;
+  });
+  a.equal(started, 1000);
+  const abort = new AbortController();
+  abort.abort();
+  await a.rejects(
+    limiter.run('worker-3', async () => a.fail('aborted request started'), abort.signal),
+    /dibatalkan/,
+  );
+  limiter.close();
+  await a.rejects(
+    limiter.run('worker-4', async () => a.fail('closed limiter started')),
+    /dibatalkan/,
+  );
+});
+test('request slots are held until completion, obey env cap and release after errors', async () => {
+  const limiter = new SourceLimiter(0, 2);
+  const releases: Array<() => void> = [];
+  let active = 0,
+    peak = 0,
+    started = 0;
+  const tasks = Array.from({ length: 5 }, (_, i) =>
+    limiter.run(`worker-${i}`, async () => {
+      started++;
+      active++;
+      peak = Math.max(peak, active);
+      await new Promise<void>((resolve) => releases.push(resolve));
+      active--;
+    }),
+  );
+  await new Promise((r) => setTimeout(r, 10));
+  a.equal(started, 2);
+  releases.splice(0).forEach((release) => release());
+  await new Promise((r) => setTimeout(r, 120));
+  a.equal(started, 4);
+  releases.splice(0).forEach((release) => release());
+  await new Promise((r) => setTimeout(r, 120));
+  a.equal(started, 5);
+  releases.splice(0).forEach((release) => release());
+  await Promise.all(tasks);
+  a.equal(peak, 2);
+  await a.rejects(
+    limiter.run('worker-1', async () => {
+      throw new Error('synthetic failure');
+    }),
+  );
+  a.equal(await limiter.run('worker-1', async () => 'recovered'), 'recovered');
 });
 test('worker coordinator runs concurrently, advances after failed/unchanged jobs and serializes reports', async () => {
   const urls = Array.from({ length: 12 }, (_, i) => `https://sakuranovel.id/series/title-${i}/`);
@@ -268,4 +322,72 @@ test('CLI rejects parallel Playwright before attempting a database connection', 
   a.notEqual(run.status, 0);
   a.match(run.stderr, /Playwright hanya mendukung satu worker/);
   a.doesNotMatch(run.stdout, /CONNECT/);
+});
+
+test('five extension workers actually dispatch five requests before any response finishes', async () => {
+  const { ExtensionBrowser } =
+    await import('../src/modules/browser/extension/extension.browser.js');
+  const { ExtensionTransport } = await import('../src/modules/browser/extension/transport.js');
+  const { browserPolicy } = await import('../src/modules/browser/policy.js');
+  const limiter = new SourceLimiter(3000, 5),
+    transport = new ExtensionTransport('/tmp/unused', () => {});
+  let release!: () => void,
+    allStarted!: () => void,
+    active = 0,
+    peak = 0,
+    started = 0;
+  const held = new Promise<void>((r) => {
+    release = r;
+  });
+  const dispatched = new Promise<void>((r) => {
+    allStarted = r;
+  });
+  transport.request = async (method, params) => {
+    a.ok(['navigate', 'asset'].includes(method));
+    active++;
+    peak = Math.max(peak, active);
+    if (++started === 5) allStarted();
+    await held;
+    active--;
+    return method === 'asset'
+      ? { base64: 'AQID', mime: 'image/png' }
+      : { url: (params as { url: string }).url, html: '<main>ready</main>' };
+  };
+  const tasks = Array.from({ length: 5 }, (_, i) => {
+    const workerId = `worker-${i + 1}`;
+    const browser = new ExtensionBrowser(
+      '/tmp/unused',
+      browserPolicy('https://sakuranovel.id/'),
+      3000,
+      () => {},
+      async () => {},
+      undefined,
+      {
+        workerId,
+        transport,
+        scope: () => ({ workerId, jobId: `job-${i}`, leaseVersion: '1' }),
+        limiter,
+      },
+    );
+    return i < 3
+      ? browser.navigate(`https://sakuranovel.id/test-${i}/`, () => true)
+      : browser.asset(`https://sakuranovel.id/cover-${i}.png`);
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      dispatched,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(Error('Requests are still serialized')), 2000);
+      }),
+    ]);
+    a.equal(peak, 5);
+    a.equal(started, 5);
+    a.equal(active, 5);
+  } finally {
+    clearTimeout(timer);
+    release();
+    limiter.close();
+    await Promise.allSettled(tasks);
+  }
 });

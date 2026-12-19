@@ -16,5 +16,12 @@ export function workerConfiguration(requested = 1, env: NodeJS.ProcessEnv = proc
     requested === 1 || poolMax >= requested + 2,
     'PGPOOL_MAX minimal workers + 2 untuk mode paralel.',
   );
-  return { workers: requested, maxWorkers, poolMax };
+  const maxConcurrentRequests = Math.min(
+    requested,
+    parse(
+      env.CATALOG_MAX_CONCURRENT_REQUESTS ?? String(requested),
+      'CATALOG_MAX_CONCURRENT_REQUESTS',
+    ),
+  );
+  return { workers: requested, maxWorkers, poolMax, maxConcurrentRequests };
 }

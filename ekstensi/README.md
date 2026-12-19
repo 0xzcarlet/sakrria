@@ -64,7 +64,7 @@ Untuk ilustrasi CDN lain, tambahkan `--asset-host cdn.example.com` pada command 
 
 ## Worker katalog
 
-`catalog:crawl --workers N` memakai satu koneksi Native Messaging dan N tab; jumlah maksimal berasal dari `CATALOG_MAX_WORKERS` di CLI, bukan konstanta ekstensi. Hubungkan satu tab, sisanya dibuat background otomatis. Setiap tab punya antrean, informasi HTTP dan lease job sendiri. Pesan/hasil menyertakan worker, job dan versi lease sehingga respons tidak tertukar. Capability `worker-pool-v1` diperlukan untuk paralel; ekstensi lama masih dapat memakai satu worker.
+`catalog:crawl --workers N` memakai satu koneksi Native Messaging dan N tab; jumlah maksimal berasal dari `CATALOG_MAX_WORKERS` di CLI, bukan konstanta ekstensi. Hubungkan satu tab, sisanya dibuat background otomatis. Setiap tab punya antrean, informasi HTTP dan lease job sendiri. Request tiap tab dapat berjalan bersamaan; CLI memakai jeda per worker dan `CATALOG_MAX_CONCURRENT_REQUESTS` untuk batas request aktif. Pesan/hasil menyertakan worker, job dan versi lease sehingga respons tidak tertukar. Capability `worker-pool-v1` diperlukan untuk paralel; ekstensi lama masih dapat memakai satu worker.
 
 Popup menampilkan status worker dan tombol membuka tab challenge. CLI menghentikan request baru seluruh pool saat verifikasi; pengguna menyelesaikannya manual. Menutup tab worker memicu penggantian terbatas; memutus Native Messaging mem-pause run. Tab buatan pool ditutup saat selesai/disconnect; tab awal pengguna tetap terbuka. ID tab buatan pool disimpan di storage.session untuk pembersihan saat menghubungkan ulang setelah service worker restart.
 

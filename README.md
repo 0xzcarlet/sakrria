@@ -188,6 +188,7 @@ Compose menyediakan PostgreSQL 18 pada `127.0.0.1:5432`, database/user `sakurano
 | `DATABASE_SSL_CA`     | Path CA tambahan jika diperlukan server TLS                                                      |
 | `PGPOOL_MAX`          | Integer positif, default 4; untuk paralel minimal jumlah worker + 2                                                                      |
 | `CATALOG_MAX_WORKERS` | Batas `--workers`, integer positif; default 1 bila env belum diisi |
+| `CATALOG_MAX_CONCURRENT_REQUESTS` | Batas request aktif bersamaan; default mengikuti jumlah `--workers` |
 | `CATALOG_STORAGE_DIR` | Root file WebP; default `./.sakuranovel-epub/catalog`, dapat diubah lewat `--storage-dir`        |
 
 Jika memakai PostgreSQL yang sudah tersedia, cukup isi DATABASE_URL dengan database yang telah dibuat. Jangan gabungkan parameter SSL pada URL dengan DATABASE_SSL; konfigurasi memakai satu sumber pengaturan TLS. File `.env` diabaikan Git. Untuk mencadangkan katalog, simpan database **dan** direktori WebP.
@@ -252,6 +253,7 @@ Isi `.env` sesuai kapasitas mesin/database, misalnya:
 
 ```dotenv
 CATALOG_MAX_WORKERS=8
+CATALOG_MAX_CONCURRENT_REQUESTS=8
 PGPOOL_MAX=10
 ```
 
@@ -263,7 +265,7 @@ npm run db:migrate
 npm run catalog:crawl -- --browser extension --workers 5
 ```
 
-Reload ekstensi **0.3.0** di `chrome://extensions` terlebih dahulu. Saat `[CONNECT]`, hubungkan satu tab SakuraNovel lewat popup. Tab tersebut menjadi worker pertama; tab lain dibuat otomatis di background sebagai `about:blank` dan navigasi pertamanya melewati limiter yang sama. Tidak perlu membuka lima terminal atau lima instance Chrome. Default `--workers 1`; nilai di atas `CATALOG_MAX_WORKERS` ditolak. Tanpa env tersebut, batasnya 1. Tidak ada batas tetap lima pada CLI, bridge, atau ekstensi. Playwright tetap satu worker.
+Reload ekstensi **0.3.0** di `chrome://extensions` terlebih dahulu. Saat `[CONNECT]`, hubungkan satu tab SakuraNovel lewat popup. Tab tersebut menjadi worker pertama; tab lain dibuat otomatis di background sebagai `about:blank` dan masing-masing bisa langsung memulai navigasi pertamanya bersamaan. Tidak perlu membuka lima terminal atau lima instance Chrome. Default `--workers 1`; nilai di atas `CATALOG_MAX_WORKERS` ditolak. Tanpa env tersebut, batasnya 1. Tidak ada batas tetap lima pada CLI, bridge, atau ekstensi. Playwright tetap satu worker.
 
 Pilot kecil:
 
@@ -274,15 +276,15 @@ npm run catalog:status
 npm run catalog:status -- --run <run-id>
 ```
 
-Jeda minimal **3 detik berlaku bersama untuk semua worker**, termasuk navigasi awal, cover dan retry; `--delay-ms` dapat memperlambatnya. Paralel membantu saat menunggu halaman/DB, sehingga lima worker tidak berarti lima kali laju request. Jika satu tab menampilkan challenge, seluruh request baru menunggu; snapshot DOM dan heartbeat tetap berjalan. Popup menampilkan status worker dan tombol menuju tab untuk verifikasi manual. Retry HTTP sementara memakai cooldown bersama; penolakan eksplisit, retry HTTP habis, database/bridge putus menghentikan dan mem-pause run.
+**Request antar worker berjalan bersamaan.** Dengan `--workers 5`, default-nya lima request dapat aktif sekaligus. Jeda minimal **3 detik dihitung per worker** untuk navigasi, cover dan retry; `--delay-ms` dapat memperlambatnya. Satu worker tidak menunggu jeda worker lain. `CATALOG_MAX_CONCURRENT_REQUESTS` membatasi jumlah request aktif (default mengikuti `--workers`, maksimum efektif jumlah worker); misalnya nilai 2 dengan 5 worker membatasi request aktif menjadi dua. Slot dilepas setelah respons selesai/error, bukan ketika request baru dikirim. Chapter dalam satu novel tetap berurutan. Potensi kenaikan throughput bergantung pada waktu respons halaman dan pekerjaan database. Jika satu tab menampilkan challenge, seluruh request baru menunggu; snapshot DOM dan heartbeat tetap berjalan. Popup menampilkan status worker dan tombol menuju tab untuk verifikasi manual. Retry HTTP sementara memakai cooldown bersama; penolakan eksplisit, retry HTTP habis, database/bridge putus menghentikan dan mem-pause run.
 
 Heartbeat setiap 10 detik memperpanjang lease 120 detik. Setiap penulisan inventory, konten, error dan progres memeriksa coordinator/job/version dalam transaksi yang sama, sehingga respons worker lama tidak dapat menimpa data. Request bersifat at-least-once; penyimpanan idempotent. Tab worker yang ditutup diganti otomatis; maksimum tiga percobaan dengan jeda 30/120 detik. Kesalahan parser deterministik langsung gagal untuk novel itu dan lanjut novel berikutnya.
 
-Ctrl+C mem-pause run, melepas lease tanpa menambah hitungan kegagalan, dan menutup tab buatan pool saja. Tab pertama milik pengguna tetap terbuka. Ekstensi mencatat ID tab buatan pool di `chrome.storage.session` untuk pembersihan setelah koneksi terputus. Hanya satu coordinator aktif per sumber; process lock juga mencegah CLI lain memakai bridge yang sama.
+Ctrl+C mem-pause run dan melepas lease sebelum menunggu penutupan browser selesai, tanpa menambah hitungan kegagalan. Signal berulang selama cleanup tetap ditangani; tunggu proses kembali ke prompt setelah log `[STOP]`. Hanya tab buatan pool yang ditutup. Tab pertama milik pengguna tetap terbuka. Ekstensi mencatat ID tab buatan pool di `chrome.storage.session` untuk pembersihan setelah koneksi terputus. Hanya satu coordinator aktif per sumber; process lock juga mencegah CLI lain memakai bridge yang sama.
 
 Jalankan **command yang sama** untuk resume. Jumlah worker boleh diganti, tetapi scope pekerjaan (`--refresh`, limit, metadata-only, lokasi penyimpanan) harus sama. Untuk mengganti scope run yang belum selesai, gunakan `--new-run`; command ini hanya berlaku setelah coordinator lama berhenti/lease kedaluwarsa. Run lama dibatalkan dan konten complete tetap dipakai. Setelah run terminal selesai, command berikutnya membuka run baru dan mengecek inventory terbaru.
 
-PostgreSQL (`crawl_runs`, `crawl_jobs`, migrasi `003_crawl_queue.sql`) menjadi sumber status utama. Laporan serial terbaru ada di `<CATALOG_STORAGE_DIR>/crawl-report.json`, dan riwayat tiap run di `crawl-reports/<run-id>.json`. Progres diperbarui setiap chapter/judul. Kegagalan parser menyimpan diagnostik per run/job/lease di `diagnostics/`. Run dengan batas novel atau chapter yang belum selesai ditandai `partial`; daftar job dan options memperlihatkan cakupannya. Pengujian pool mencakup enam worker sintetis dan PostgreSQL terisolasi; seluruh katalog live belum dibuktikan.
+PostgreSQL (`crawl_runs`, `crawl_jobs`, migrasi `003_crawl_queue.sql`) menjadi sumber status utama. Laporan serial terbaru ada di `<CATALOG_STORAGE_DIR>/crawl-report.json`, dan riwayat tiap run di `crawl-reports/<run-id>.json`. Progres diperbarui setiap chapter/judul. Kegagalan parser menyimpan diagnostik per run/job/lease di `diagnostics/`. Run dengan batas novel atau chapter yang belum selesai ditandai `partial`; daftar job dan options memperlihatkan cakupannya. Pengujian membuktikan lima request bridge sintetis dikirim sebelum satu pun respons selesai, lima novel/sepuluh chapter tersimpan di PostgreSQL terisolasi, lalu enam worker melewati konten complete; seluruh katalog live belum dibuktikan.
 
 File cover katalog tersimpan pada `<CATALOG_STORAGE_DIR>/assets/<sha256>.webp` dengan konversi lossless, orientasi normal, tanpa resize. Database menyimpan path relatif, dimensi dan hash. Pipeline EPUB tetap memakai PNG/cache lokal semula; command katalog tidak membuat EPUB dan tidak mengubah cache EPUB yang ada.
 

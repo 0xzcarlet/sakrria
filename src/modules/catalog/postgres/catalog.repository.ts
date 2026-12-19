@@ -72,10 +72,20 @@ async function upsert(
     table === 'assets'
       ? 'DO NOTHING'
       : `DO UPDATE SET ${mutable.map((c) => `${c}=EXCLUDED.${c}`).join(',')},updated_at=CASE WHEN ${different} THEN now() ELSE ${table}.updated_at END`;
+  // Assets have both a primary key and a unique storage path. Arbitrate both
+  // indexes when several workers insert the same immutable cover concurrently.
+  const conflictTarget = table === 'assets' ? '' : `(${keys.join(',')})`;
   await client.query(
-    `INSERT INTO ${table}(${columns.join(',')}) VALUES(${columns.map((_, i) => `$${i + 1}`).join(',')}) ON CONFLICT(${keys.join(',')}) ${update}`,
+    `INSERT INTO ${table}(${columns.join(',')}) VALUES(${columns.map((_, i) => `$${i + 1}`).join(',')}) ON CONFLICT${conflictTarget} ${update}`,
     values,
   );
+  if (table === 'assets') {
+    const matching = await client.query(
+      'SELECT id FROM assets WHERE id=$1 AND storage_key=$2 AND mime_type=$3 AND byte_size=$4 AND width=$5 AND height=$6',
+      values,
+    );
+    assert(matching.rowCount, 'Metadata aset tidak sesuai dengan aset yang sudah tersimpan.', 3);
+  }
 }
 export class PostgresCatalogRepository implements CatalogRepository {
   constructor(

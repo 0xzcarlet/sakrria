@@ -26,6 +26,7 @@ import { FileJobRepository } from '../modules/storage/filesystem/job.repository.
 export interface CatalogRunOptions extends BrowserOptions, SyncOptions {
   workers: number;
   maxWorkers: number;
+  maxConcurrentRequests: number;
   limitNovels?: number;
   newRun?: boolean;
 }
@@ -54,10 +55,11 @@ export async function executeCatalogRun(input: {
   };
   const run = await queue.start(SAKURA_CATALOG_SOURCE.id, url, settings, options.newRun);
   log(
-    `[RUN] ${run.id} | workers ${options.workers} | ${run.discoveryComplete ? 'resume' : 'discovery'}`,
+    `[RUN] ${run.id} | workers ${options.workers} | ${run.discoveryComplete ? 'resume' : 'discovery'} | concurrent requests ${options.maxConcurrentRequests} | delay ${options.delayMs}ms/worker`,
   );
   const limiter = new SourceLimiter(
     Math.max(3000, options.delayMs),
+    options.maxConcurrentRequests,
     Math.max(run.nextRequestAt, Date.now()),
     (next) => queue.reserve(run, next),
     signal,
