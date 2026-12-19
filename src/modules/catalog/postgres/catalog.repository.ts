@@ -12,6 +12,7 @@ import type { CatalogSyncState } from '../sync-state.js';
 import type { JobLease } from '../queue.js';
 import { guardJob, guardStandalone } from './job-guard.js';
 import { transaction } from './database.js';
+import { savePublication } from './asset-publications.repository.js';
 const novelColumns = [
   'id',
   'source_id',
@@ -121,7 +122,7 @@ export class PostgresCatalogRepository implements CatalogRepository {
       const asset = novel.cover_asset_id
         ? (
             await client.query(
-              'SELECT id,storage_key,mime_type,byte_size,width,height FROM assets WHERE id=$1',
+              "SELECT a.id,a.storage_key,a.mime_type,a.byte_size,a.width,a.height,CASE WHEN p.asset_id IS NULL THEN NULL ELSE jsonb_build_object('provider',p.provider,'bucket',p.bucket,'object_key',p.object_key,'public_url',p.public_url) END AS publication FROM assets a LEFT JOIN asset_publications p ON p.asset_id=a.id WHERE a.id=$1",
               [novel.cover_asset_id],
             )
           ).rows[0]
@@ -154,7 +155,10 @@ export class PostgresCatalogRepository implements CatalogRepository {
       if (!this.lease) await upsert(client, 'sources', ['id', 'name', 'base_url'], { ...source });
       else assert(existingSource.rowCount, 'Sumber job belum terdaftar.');
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1),2)', [novel.id]);
-      if (cover) await upsert(client, 'assets', assetColumns, { ...cover });
+      if (cover) {
+        await upsert(client, 'assets', assetColumns, { ...cover });
+        await savePublication(client, cover);
+      }
       await upsert(client, 'novels', novelColumns, { ...novel, source_id: source.id });
       await client.query(
         'UPDATE novels SET last_seen_at=now(),metadata_scraped_at=now(),updated_at=CASE WHEN (order_status,cover_asset_id,inventory_complete) IS DISTINCT FROM ($2::varchar,$3::varchar,true) THEN now() ELSE updated_at END,inventory_complete=true,order_status=$2::varchar,cover_asset_id=CASE WHEN cover_source_url IS NULL THEN NULL ELSE $3::varchar END WHERE id=$1',

@@ -16,6 +16,8 @@ import { SakuraCatalogSource } from '../src/modules/sources/sakuranovel/catalog.
 import { CatalogSyncService } from '../src/modules/catalog/sync.service.js';
 import { WebpAssets } from '../src/modules/catalog/webp-assets.js';
 import { temp } from './helpers.js';
+import { publishExistingCovers } from '../src/app/publish-covers.js';
+import { R2Publisher, type R2ObjectInfo } from '../src/modules/storage/r2/publisher.js';
 const url = 'https://sakuranovel.id/series/entomologist-in-sichuan-tang-clan/';
 const chapter = 'https://sakuranovel.id/fabre-in-sichuans-tang-family-chapter-43-bahasa-indonesia/';
 test(
@@ -37,7 +39,7 @@ test(
     await migrate(pool);
     await migrate(pool);
     await requireSchema(pool);
-    a.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_migrations')).rows[0].n, 3);
+    a.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_migrations')).rows[0].n, 4);
     const root = await temp(t);
     const browser = await SavedPagesBrowser.openFiles([
       'examples/page title novel.html',
@@ -72,6 +74,50 @@ test(
     a.equal(novel.declared_chapter_count, null);
     a.equal(novel.declared_chapter_count_raw, '? Chapter');
     a.ok(novel.cover_asset_id);
+    // Backfill the existing verified local cover, then read it exactly as the backend will.
+    const objects = new Map<string, R2ObjectInfo>();
+    let uploads = 0;
+    const r2 = new R2Publisher(
+      {
+        mode: 'r2',
+        accountId: 'a'.repeat(32),
+        accessKeyId: 'test',
+        secretAccessKey: 'test',
+        bucket: 'novel-covers',
+        prefix: 'covers',
+        publicBaseUrl: 'https://images.example.com',
+      },
+      {
+        head: async (key) => objects.get(key) ?? null,
+        put: async (key, bytes, asset) => {
+          uploads++;
+          objects.set(key, { length: bytes.length, type: asset.mime_type, hash: asset.id });
+        },
+        close: () => {},
+      },
+    );
+    const abort = new AbortController();
+    a.deepEqual(await publishExistingCovers(pool, root, r2, () => {}, abort.signal), {
+      processed: 1,
+      missing: 0,
+    });
+    const published = (
+      await pool.query(
+        'SELECT novel_id,asset_id,cover_url,provider,bucket,object_key,width,height FROM catalog_novel_covers WHERE novel_id=$1',
+        [snapshot.novel.id],
+      )
+    ).rows[0];
+    a.equal(published.cover_url, `https://images.example.com/covers/${novel.cover_asset_id}.webp`);
+    a.equal(published.provider, 'r2');
+    a.equal(published.bucket, 'novel-covers');
+    a.ok(published.width > 0 && published.height > 0);
+    a.deepEqual(await publishExistingCovers(pool, root, r2, () => {}, abort.signal), {
+      processed: 1,
+      missing: 0,
+    });
+    a.equal(uploads, 1);
+    const remoteState = await repo.getSyncState(snapshot.novel.id);
+    a.equal(remoteState!.cover!.publication!.public_url, published.cover_url);
     const before = (
       await pool.query(
         'SELECT updated_at,content_hash,source_published_at,content_html,content_text FROM chapters WHERE id=$1',
@@ -81,6 +127,14 @@ test(
     a.equal(before.source_published_at.toISOString(), '2025-02-04T09:31:29.000Z');
     const again = await service.sync(url, { chapterUrls: new Set([chapter]) });
     a.equal(again.skipped, 1);
+    a.equal(
+      (
+        await pool.query('SELECT cover_url FROM catalog_novel_covers WHERE novel_id=$1', [
+          snapshot.novel.id,
+        ])
+      ).rows[0].cover_url,
+      published.cover_url,
+    );
     a.deepEqual(await stats(), { novels: 1, chapters: 46, complete: 1, genres: 5, tags: 17 });
     a.equal(
       (

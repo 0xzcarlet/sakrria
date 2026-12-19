@@ -19,6 +19,7 @@ export interface CatalogRepository {
   recordFailure(id: string, message: string): Promise<void>;
 }
 export interface CatalogAssetStore {
+  prepare?(asset: StoredAsset): Promise<StoredAsset>;
   put(url: string): Promise<StoredAsset>;
   verify(asset: StoredAsset): Promise<boolean>;
 }

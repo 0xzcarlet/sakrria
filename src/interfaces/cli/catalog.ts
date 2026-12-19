@@ -14,6 +14,9 @@ import { sourceUrl } from '../../modules/sources/sakuranovel/url.js';
 import type { Pool } from 'pg';
 import { acquireLock } from '../../modules/storage/filesystem/process-lock.js';
 import { AppError, assert } from '../../shared/errors.js';
+import { assetStorageConfig } from '../../modules/storage/r2/config.js';
+import { R2Publisher } from '../../modules/storage/r2/publisher.js';
+import { publishExistingCovers } from '../../app/publish-covers.js';
 interface CatalogOptions extends BrowserOptions {
   dataDir: string;
   storageDir?: string;
@@ -95,6 +98,54 @@ export function registerCatalogCommands(cli: Command) {
           await pool?.end();
         }
       });
+  cli
+    .command('catalog:upload-covers')
+    .description(
+      'Upload/verifikasi cover yang sudah tersimpan ke R2, tanpa Chrome atau scraping ulang.',
+    )
+    .option('--data-dir <dir>', 'Direktori process lock', defaultHome())
+    .option('--storage-dir <dir>', 'Override CATALOG_STORAGE_DIR')
+    .option('--limit <n>', 'Batas cover unik untuk percobaan', positive)
+    .action(async (opts: { dataDir: string; storageDir?: string; limit?: number }) => {
+      let pool: Pool | undefined,
+        publisher: R2Publisher | undefined,
+        release: (() => Promise<void>) | undefined;
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      process.on('SIGINT', stop);
+      process.on('SIGTERM', stop);
+      try {
+        loadConfiguration();
+        const config = assetStorageConfig();
+        assert(config.mode === 'r2', 'Atur CATALOG_ASSET_STORAGE=r2 untuk upload cover.');
+        pool = await connectDatabase();
+        await requireSchema(pool);
+        const home = resolve(opts.dataDir);
+        await mkdir(home, { recursive: true, mode: 0o700 });
+        release = await acquireLock(join(home, 'process.lock'));
+        publisher = new R2Publisher(config);
+        const result = await publishExistingCovers(
+          pool,
+          resolve(
+            opts.storageDir ?? process.env.CATALOG_STORAGE_DIR ?? '.sakuranovel-epub/catalog',
+          ),
+          publisher,
+          console.log,
+          abort.signal,
+          opts.limit,
+        );
+        console.log(`[DONE] ${result.processed} cover siap; ${result.missing} file hilang/rusak.`);
+        if (result.missing) process.exitCode = 1;
+      } catch (error) {
+        reportError(error, abort.signal.aborted);
+      } finally {
+        publisher?.close();
+        await release?.();
+        await pool?.end();
+        process.removeListener('SIGINT', stop);
+        process.removeListener('SIGTERM', stop);
+      }
+    });
   options(
     cli
       .command('catalog:sync <url>')

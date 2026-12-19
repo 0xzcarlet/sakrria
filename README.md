@@ -288,6 +288,72 @@ PostgreSQL (`crawl_runs`, `crawl_jobs`, migrasi `003_crawl_queue.sql`) menjadi s
 
 File cover katalog tersimpan pada `<CATALOG_STORAGE_DIR>/assets/<sha256>.webp` dengan konversi lossless, orientasi normal, tanpa resize. Database menyimpan path relatif, dimensi dan hash. Pipeline EPUB tetap memakai PNG/cache lokal semula; command katalog tidak membuat EPUB dan tidak mengubah cache EPUB yang ada.
 
+## Cover di Cloudflare R2 dan akses backend
+
+Default penyimpanan tetap `local`. Untuk upload cover otomatis, isi `.env` berikut (contoh lengkap ada di `.env.example`):
+
+```dotenv
+CATALOG_ASSET_STORAGE=r2
+R2_ACCOUNT_ID=your_32_character_cloudflare_account_id
+R2_ACCESS_KEY_ID=your_r2_access_key_id
+R2_SECRET_ACCESS_KEY=your_r2_secret_access_key
+R2_BUCKET=novel-covers
+R2_KEY_PREFIX=covers
+R2_PUBLIC_BASE_URL=https://images.your-domain.com
+```
+
+Buat bucket dan token R2 dengan izin **Object Read & Write** yang dibatasi ke bucket tersebut. Account ID, Access Key ID dan Secret Access Key adalah kredensial S3 R2; bukan Global API Key Cloudflare. Upload memakai SDK S3 resmi dengan endpoint account R2 dan region `auto`, mengikuti [contoh Cloudflare](https://developers.cloudflare.com/r2/examples/aws/aws-sdk-js-v3/). Kredensial hanya berada pada env scraper, tidak ditulis ke database, log, URL publik atau respons backend.
+
+Hubungkan custom domain publik ke bucket dan tunggu status Active, lalu pakai domain itu pada `R2_PUBLIC_BASE_URL`. Endpoint `https://<account>.r2.cloudflarestorage.com` adalah endpoint API privat dan ditolak sebagai URL publik. Domain `https://pub-....r2.dev` dapat dipakai untuk pengujian; Cloudflare menyarankan custom domain untuk production. Membuat token/upload tidak otomatis menjadikan bucket publik. Lihat [konfigurasi public bucket](https://developers.cloudflare.com/r2/buckets/public-buckets/).
+
+Pasang schema baru:
+
+```sh
+npm run build
+npm run db:migrate
+```
+
+Scraping tetap memakai command yang sama. Dalam mode R2, cover dikonversi WebP melalui pipeline lama, disimpan lokal, lalu diunggah sebagai `covers/<sha256>.webp` (prefix dapat diubah). Hanya cover halaman judul yang dipublikasikan, termasuk pada `--metadata-only`; gambar chapter tetap diabaikan. `catalog:import` juga akan mengunggah cover jika mode R2 dipilih; gunakan `CATALOG_ASSET_STORAGE=local` agar import sepenuhnya offline.
+
+Setiap object memakai `Content-Type: image/webp`, `Cache-Control: public, max-age=31536000, immutable` dan metadata hash. Nama berdasarkan hash membuat cover baru memiliki URL baru tanpa menimpa gambar lama. HEAD mengecek metadata/hash dan ukuran sebelum upload; objek yang cocok dilewati. Request upload untuk hash yang sama dibagikan antar worker dalam satu run. SDK memiliki retry terbatas dan timeout; kegagalan R2 menghentikan/pause run sehingga referensi cover valid sebelumnya tidak dihapus. File lokal dipertahankan sebagai cadangan. Retry setelah object berhasil diunggah tetapi transaksi database belum selesai cukup mendaftarkan object yang sudah ada.
+
+### Upload cover yang sudah ada tanpa scraping ulang
+
+Setelah mengisi env R2 dan migrasi, jalankan:
+
+```sh
+npm run catalog:upload-covers -- --limit 2
+# Semua cover unik yang sedang dipakai novel:
+npm run catalog:upload-covers
+```
+
+Command ini tidak membuka Chrome, membaca halaman situs atau mengunduh chapter. Ia membaca file di `CATALOG_STORAGE_DIR`, memverifikasi/mengunggahnya ke R2, lalu menyimpan referensi publik. `--storage-dir` dapat menunjuk root file lama. Cover yang sudah ada di R2 bisa didaftarkan walaupun file lokalnya tidak tersedia. File yang hilang/rusak dan belum ada di R2 dilaporkan `[MISSING]`, dilanjutkan ke file berikutnya, dan menghasilkan exit 1. Jalankan ulang untuk resume; objek yang telah cocok tidak diunggah ulang. Hentikan CLI lain yang memakai data directory yang sama sebelum backfill.
+
+### Kontrak database untuk backend Go/API
+
+Migrasi `004_asset_publications.sql` menambahkan tabel `asset_publications`: `asset_id`, `provider`, `bucket`, `object_key`, `public_url`, `uploaded_at`. `assets.storage_key` tetap path file lokal. Satu asset memiliki satu tujuan publik aktif; mengganti bucket/prefix/domain lalu menjalankan backfill memperbarui referensi tersebut setelah tujuan baru diverifikasi. Objek di tujuan lama tidak dihapus otomatis.
+
+Backend dapat membaca view berikut dengan koneksi PostgreSQL yang sudah digunakan:
+
+```sql
+SELECT novel_id, asset_id, cover_url, mime_type, byte_size, width, height
+FROM catalog_novel_covers
+WHERE novel_id = $1;
+```
+
+Contoh field pada respons API backend:
+
+```json
+{
+  "id": "<novel-id>",
+  "cover_url": "https://images.your-domain.com/covers/<sha256>.webp"
+}
+```
+
+`cover_url` bernilai NULL untuk cover yang belum dipublikasikan atau novel tanpa cover. Backend dapat mengembalikan placeholder pada kasus tersebut. URL publik tidak memakai signed URL yang akan kedaluwarsa; browser/frontend dapat menampilkannya langsung. Backend hanya perlu akses SELECT ke view, tidak memerlukan Access Key/Secret R2 untuk menyajikan URL publik. `bucket` dan `object_key` juga tersedia di view bila backend perlu mengelola object lewat API di masa depan.
+
+Pengujian memakai client R2 sintetis dan PostgreSQL terisolasi: validasi config, header SDK, satu upload untuk lima worker, reuse cover tanpa source fetch, backfill idempotent, query view untuk backend dan fencing lease. Koneksi ke bucket R2 live memerlukan konfigurasi akun pengguna dan belum diuji.
+
 ## Struktur kode dan penambahan modul
 
 Aplikasi memakai satu proses dengan modul terpisah. CLI menangani argumen, signal dan process lock; workflow aplikasi mengoordinasikan service. Service menerima interface melalui dependency injection, sehingga pengumpulan data dapat dipakai tanpa mengekspor EPUB.

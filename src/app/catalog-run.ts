@@ -15,6 +15,9 @@ import {
 import { SakuraSource } from '../modules/sources/sakuranovel/source.js';
 import { parseCatalogList } from '../modules/sources/sakuranovel/catalog-list.js';
 import { WebpAssets } from '../modules/catalog/webp-assets.js';
+import { R2Assets } from '../modules/catalog/r2-assets.js';
+import { assetStorageConfig } from '../modules/storage/r2/config.js';
+import { R2Publisher } from '../modules/storage/r2/publisher.js';
 import { atomicJson } from '../shared/filesystem.js';
 import { assert, AppError } from '../shared/errors.js';
 import type { Log } from '../shared/logging.js';
@@ -42,6 +45,7 @@ export async function executeCatalogRun(input: {
   savedBrowser?: BrowserSession;
 }) {
   const { kind, url, home, storage, pool, options, signal, log } = input;
+  const assetConfig = assetStorageConfig();
   const queue = new PostgresCrawlQueue(pool);
   await queue.ensureSource(SAKURA_CATALOG_SOURCE);
   const settings = {
@@ -54,6 +58,7 @@ export async function executeCatalogRun(input: {
     storage,
   };
   const run = await queue.start(SAKURA_CATALOG_SOURCE.id, url, settings, options.newRun);
+  const publisher = assetConfig.mode === 'r2' ? new R2Publisher(assetConfig) : undefined;
   log(
     `[RUN] ${run.id} | workers ${options.workers} | ${run.discoveryComplete ? 'resume' : 'discovery'} | concurrent requests ${options.maxConcurrentRequests} | delay ${options.delayMs}ms/worker`,
   );
@@ -167,7 +172,10 @@ export async function executeCatalogRun(input: {
             browser,
             join(storage, 'diagnostics', run.id, lease.jobId, lease.version),
           );
-          const assets = new WebpAssets(storage, (assetUrl) => source.asset(assetUrl));
+          const localAssets = new WebpAssets(storage, (assetUrl) => source.asset(assetUrl));
+          const assets = publisher
+            ? new R2Assets(localAssets, publisher, attempt.signal)
+            : localAssets;
           const service = new CatalogSyncService(
             new PostgresCatalogRepository(pool, lease),
             source,
@@ -197,6 +205,7 @@ export async function executeCatalogRun(input: {
     return await coordinator.run(run, options.workers, { ...options, signal });
   } finally {
     limiter.close();
+    publisher?.close();
     await extension?.close().catch(() => {});
     await legacy?.close().catch(() => {});
   }

@@ -90,3 +90,8 @@ Crawl melanjutkan judul berikutnya setelah unchanged/complete dan setelah kegaga
 Automated tests memakai fixture sintetis dan HTML lokal pengguna. Cakupan mencakup order/dual-number/gap, evidence/review basi, discovery/pagination, sanitizer/aset, native host/socket, HTTP/retry, challenge, interupsi/resume, scan berurutan, duplikasi isi, ZIP/XML/nav-spine dan atomic publish. Ringkasan hasil aktual ada di README.
 
 Di luar scope: SaaS, web UI, REST API publik, translasi AI, bypass challenge, publikasi eksternal dan deployment ke e-reader. Kompatibilitas perangkat Bigme serta kelengkapan upstream perlu pemeriksaan nyata tersendiri.
+
+
+## Penyimpanan cover publik R2
+
+Katalog mendukung CATALOG_ASSET_STORAGE=local (default) atau r2. Mode R2 memakai konversi WebP lama, menyimpan cadangan lokal dan memublikasikan hanya cover novel. Konfigurasi R2 melalui env; upload memakai SDK S3 standar. PostgreSQL menyimpan referensi publik di asset_publications dan menyediakannya lewat catalog_novel_covers untuk backend. Chapter tidak mengunduh gambar. Command catalog:upload-covers memublikasikan cover lama tanpa Chrome atau scraping ulang. Kegagalan upload tidak menghapus data tersimpan dan dapat dilanjutkan lewat command yang sama. Detail konfigurasi, migrasi dan kontrak backend ada di README.

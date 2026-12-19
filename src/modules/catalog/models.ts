@@ -57,7 +57,14 @@ export interface ChapterPage {
   source_updated_at: string | null;
   uploader_name: string | null;
 }
+export interface AssetPublication {
+  provider: 'r2';
+  bucket: string;
+  object_key: string;
+  public_url: string;
+}
 export interface StoredAsset {
+  publication?: AssetPublication;
   id: string;
   storage_key: string;
   mime_type: 'image/webp';

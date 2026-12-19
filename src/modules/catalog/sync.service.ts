@@ -91,6 +91,7 @@ export class CatalogSyncService {
           (await this.assets.verify(previous.cover))
             ? previous.cover
             : await this.assets.put(snapshot.novel.cover_source_url);
+        if (this.assets.prepare) cover = await this.assets.prepare(cover);
       } catch (error) {
         check();
         if (

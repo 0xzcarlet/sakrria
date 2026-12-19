@@ -6,6 +6,7 @@ import { assert } from '../../shared/errors.js';
 import { hash } from '../../shared/hash.js';
 import type { CatalogAssetStore } from './ports.js';
 import type { StoredAsset } from './models.js';
+import { validateAsset } from './validation.js';
 export class WebpAssets implements CatalogAssetStore {
   private cache = new Map<string, Promise<StoredAsset>>();
   constructor(
@@ -25,13 +26,20 @@ export class WebpAssets implements CatalogAssetStore {
     }
     return pending;
   }
+  async read(asset: StoredAsset): Promise<Uint8Array> {
+    validateAsset(asset);
+    const bytes = await readFile(join(this.root, asset.storage_key));
+    assert(
+      bytes.length === asset.byte_size && hash(bytes) === asset.id,
+      'File cover lokal tidak sesuai hash/ukuran.',
+      3,
+    );
+    return bytes;
+  }
   async verify(asset: StoredAsset) {
     try {
-      assert(
-        asset.storage_key === `assets/${asset.id}.webp` && /^[a-f0-9]{64}$/.test(asset.id),
-        'Path aset tidak valid.',
-      );
-      return hash(await readFile(join(this.root, asset.storage_key))) === asset.id;
+      await this.read(asset);
+      return true;
     } catch {
       return false;
     }

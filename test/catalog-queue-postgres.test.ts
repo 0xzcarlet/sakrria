@@ -96,7 +96,21 @@ test(
       lease.jobId,
     ]);
     for (const write of [
-      () => repo.saveInventory(snapshot, null),
+      () =>
+        repo.saveInventory(snapshot, {
+          id: 'b'.repeat(64),
+          storage_key: `assets/${'b'.repeat(64)}.webp`,
+          mime_type: 'image/webp',
+          byte_size: 8,
+          width: 1,
+          height: 1,
+          publication: {
+            provider: 'r2',
+            bucket: 'novel-covers',
+            object_key: `covers/${'b'.repeat(64)}.webp`,
+            public_url: `https://images.example.com/covers/${'b'.repeat(64)}.webp`,
+          },
+        }),
       () => repo.saveContent(snapshot.novel.id, ref, content),
       () => repo.recordFailure(ref.id, 'Must not commit'),
       () => queue.progress(lease, {}),
@@ -105,6 +119,7 @@ test(
       () => queue.fail(lease, 'Must not commit', true),
     ])
       await a.rejects(write(), /Kepemilikan/);
+    a.equal((await pool.query('SELECT count(*)::int AS n FROM asset_publications')).rows[0].n, 0);
     a.equal(
       (await pool.query('SELECT last_error FROM chapters WHERE id=$1', [ref.id])).rows[0]
         .last_error,
