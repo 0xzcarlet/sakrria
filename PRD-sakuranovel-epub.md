@@ -56,7 +56,7 @@ Crawl melanjutkan judul berikutnya setelah unchanged/complete dan setelah kegaga
 ## Browser dan pengumpulan
 
 - Ekstensi mengoperasikan satu tab SakuraNovel yang pengguna pilih. Tidak meminta akses cookies/debugger atau menyalin profil Google.
-- Satu navigasi/permintaan terkontrol aktif; jeda minimum 3000 ms. Tidak ada scraping paralel, endpoint tersembunyi, solver, stealth atau proxy rotation.
+- Workflow EPUB memakai satu navigasi/permintaan terkontrol aktif. Katalog PostgreSQL mendukung pool tab per novel melalui `--workers`, dibatasi `CATALOG_MAX_WORKERS` (default 1); chapter dalam novel tetap berurutan. Jeda minimum 3000 ms dibagikan seluruh worker dan challenge menghentikan request baru sampai verifikasi manual selesai. Antrean/lease PostgreSQL mencegah dua pemilik novel aktif dan menolak penulisan worker lama. Tidak memakai endpoint tersembunyi, solver, stealth atau proxy rotation.
 - Ketika challenge muncul, checkpoint dan tunggu tindakan manusia sambil membaca DOM tab yang sama. Tidak ada reload/navigasi baru selama pause. Penolakan eksplisit atau verifikasi gagal menghentikan job.
 - HTTP 429/5xx memakai retry terbatas awal+3 dengan backoff 5/15/45 detik dan menghormati Retry-After. Error struktur/protokol atau akses ditolak tidak di-retry membabi buta.
 - Validate URL/canonical, heading, kontainer isi dan tanda error/preview/truncation. Heading alternatif hanya diterima melalui normalisasi yang terdefinisi atau evidence per ID.

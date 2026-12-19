@@ -1,6 +1,6 @@
 # Sakura EPUB — Local Bridge
 
-Ekstensi menghubungkan satu tab SakuraNovel di Chrome harian ke CLI lokal melalui Native Messaging. Alur scan, resume, order dan EPUB dijelaskan di [README utama](../README.md).
+Ekstensi menghubungkan tab SakuraNovel di Chrome harian ke CLI lokal melalui Native Messaging. Alur scan, resume, order dan EPUB dijelaskan di [README utama](../README.md).
 
 ## Instalasi awal
 
@@ -37,7 +37,7 @@ node dist/cli.js finish \
 
 Setelah `[CONNECT]`, buka tab SakuraNovel yang akan dipakai, klik ikon ekstensi, lalu **Hubungkan tab ini**. Pemeriksaan koneksi selesai dan memutuskan koneksi setelah `[OK]`; hubungkan lagi untuk job berikutnya.
 
-`finish` memindai dari prolog/awal sampai akhir. Metadata dan konten valid disimpan pada kunjungan yang sama; cache valid dilewati saat resume. Tab yang dipilih akan berganti URL selama job. Tab lain tidak dioperasikan. Ctrl+C, **Putuskan**, atau menutup tab menghentikan job dan menyisakan cache valid; Chrome harian tidak ditutup oleh CLI.
+`finish` memindai dari prolog/awal sampai akhir. Metadata dan konten valid disimpan pada kunjungan yang sama; cache valid dilewati saat resume. Tab yang dipilih akan berganti URL selama job. Untuk alur EPUB, tab lain tidak dioperasikan. Untuk `catalog:crawl --workers N`, pool membuat tab tambahan sendiri; lihat bagian worker di bawah. Ctrl+C, **Putuskan**, atau menutup tab menghentikan job dan menyisakan cache valid; Chrome harian tidak ditutup oleh CLI.
 
 Jika challenge muncul, selesaikan sendiri pada tab terhubung. Ekstensi tidak menyelesaikan challenge otomatis dan tidak menjamin Cloudflare menerima sesi ini.
 
@@ -56,11 +56,19 @@ Setelah perubahan file ekstensi, klik **Reload** di `chrome://extensions` dan hu
 
 ## Permission dan ilustrasi
 
-Permission tetap: Native Messaging, scripting, activeTab dan observasi webRequest. Host awal hanya `https://sakuranovel.id/*`. Tidak ada permission cookies atau debugger, penyalinan profil atau perubahan fingerprint.
+Permission tetap: Native Messaging, scripting, activeTab, observasi webRequest dan storage (ID tab pool pada storage.session). Host awal hanya `https://sakuranovel.id/*`. Tidak ada permission cookies atau debugger, penyalinan profil atau perubahan fingerprint.
 
 Versi 0.2.0 mengamati status HTTP dan `Retry-After` dokumen pada tab terhubung. Header lain tidak diteruskan ke CLI. Reload untuk retry hanya diminta CLI pada HTTP sementara sesuai budget; challenge menunggu tindakan manual tanpa reload otomatis.
 
-Untuk ilustrasi CDN lain, tambahkan `--asset-host cdn.example.com` pada command CLI. Di popup, buka **Izin ilustrasi tambahan**, isi hostname yang sama, lalu berikan izin browser. Host tambahan bersifat opsional dan spesifik. Aset dari origin tab SakuraNovel diambil melalui isolated content script dengan credentials same-origin, sehingga sesi browser dipakai secara normal tanpa membaca atau mengekspor cookies. CDN lintas origin tetap memakai credentials omit. Semua aset memakai tanpa redirect, batas ukuran dan pemeriksaan MIME. Versi 0.2.1 memerlukan reload ekstensi setelah update.
+Untuk ilustrasi CDN lain, tambahkan `--asset-host cdn.example.com` pada command CLI. Di popup, buka **Izin ilustrasi tambahan**, isi hostname yang sama, lalu berikan izin browser. Host tambahan bersifat opsional dan spesifik. Aset dari origin tab SakuraNovel diambil melalui isolated content script dengan credentials same-origin, sehingga sesi browser dipakai secara normal tanpa membaca atau mengekspor cookies. CDN lintas origin tetap memakai credentials omit. Semua aset memakai tanpa redirect, batas ukuran dan pemeriksaan MIME. Versi 0.3.0 memerlukan reload ekstensi setelah update.
+
+## Worker katalog
+
+`catalog:crawl --workers N` memakai satu koneksi Native Messaging dan N tab; jumlah maksimal berasal dari `CATALOG_MAX_WORKERS` di CLI, bukan konstanta ekstensi. Hubungkan satu tab, sisanya dibuat background otomatis. Setiap tab punya antrean, informasi HTTP dan lease job sendiri. Pesan/hasil menyertakan worker, job dan versi lease sehingga respons tidak tertukar. Capability `worker-pool-v1` diperlukan untuk paralel; ekstensi lama masih dapat memakai satu worker.
+
+Popup menampilkan status worker dan tombol membuka tab challenge. CLI menghentikan request baru seluruh pool saat verifikasi; pengguna menyelesaikannya manual. Menutup tab worker memicu penggantian terbatas; memutus Native Messaging mem-pause run. Tab buatan pool ditutup saat selesai/disconnect; tab awal pengguna tetap terbuka. ID tab buatan pool disimpan di storage.session untuk pembersihan saat menghubungkan ulang setelah service worker restart.
+
+Konfigurasi, migrasi, resume, status dan contoh satu command untuk lima worker ada di [README utama](../README.md#menjalankan-beberapa-worker-chrome).
 
 ## Troubleshooting
 

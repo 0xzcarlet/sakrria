@@ -1,6 +1,6 @@
 # Database katalog novel multisumber
 
-Status: **diimplementasikan** setelah review tipe data, 19 Desember 2026. Sumber bukti adalah dua HTML pengguna di `examples`. Migrasi 001_catalog.sql tetap utuh; 002_sources.sql menambahkan sources dan isolasi per situs. Ada sembilan tabel domain serta catalog_migrations untuk pencatatan migrasi. Cara konfigurasi dan menjalankan ada di README.
+Status: **diimplementasikan** setelah review tipe data, 19 Desember 2026. Sumber bukti adalah dua HTML pengguna di `examples`. Migrasi 001_catalog.sql tetap utuh; 002_sources.sql menambahkan sources dan isolasi per situs. Migrasi 003_crawl_queue.sql menambahkan crawl_runs dan crawl_jobs untuk antrean worker. Ada sembilan tabel domain, dua tabel operasional antrean serta catalog_migrations untuk pencatatan migrasi. Cara konfigurasi dan menjalankan ada di README.
 
 Target: katalog beberapa situs novel dalam satu database, dengan adapter SakuraNovel sebagai implementasi pertama; metadata dan isi chapter lengkap di PostgreSQL, hanya cover halaman judul sebagai file WebP, isi chapter tanpa gambar, hanya versi konten terbaru. Database katalog terpisah dari cache JSON operasional EPUB.
 
@@ -194,7 +194,7 @@ Pipeline EPUB tetap memakai kontrak PNG saat ini. Penambahan WebP katalog tidak 
 
 - Migrasi 002 mem-backfill data SakuraNovel lama dan mengganti uniqueness menjadi per sumber tanpa menghapus isi; kedua jalur fresh install/upgrade data lama diuji. Migrasi bertransaksi dan checksum; adapter PostgreSQL memakai pool terpusat, query berparameter serta transaksi satu client. Konfigurasi DATABASE_URL/TLS/storage tersedia di .env.example.
 - catalog:sync mengambil satu seri, catalog:import memakai HTML lokal, catalog:crawl mengikuti halaman /daftar-novel/ dan pagination yang ditemukan. Semua memakai source/browser/parser/audit/sanitizer yang dibagikan dengan workflow EPUB.
-- Resume membandingkan URL/ID, label/tanggal daftar, status complete dan marker retry di last_error. Inventory identik dengan seluruh isi reusable dilewati; perbedaan count/URL dan chapter pending diproses selektif. Label/tanggal yang berubah menandai isi lama untuk diambil ulang secara durable. Tidak memeriksa ilustrasi chapter dan tidak menyimpan riwayat revisi. Queue posisi halaman katalog persisten belum diimplementasikan; ulang crawl memulai discovery dari awal dan melewati isi complete.
+- Resume membandingkan URL/ID, label/tanggal daftar, status complete dan marker retry di last_error. Inventory identik dengan seluruh isi reusable dilewati; perbedaan count/URL dan chapter pending diproses selektif. Label/tanggal yang berubah menandai isi lama untuk diambil ulang secara durable. Tidak memeriksa ilustrasi chapter dan tidak menyimpan riwayat revisi. Discovery lengkap disimpan sebagai job unik di crawl_jobs sebelum worker mulai. Resume memakai antrean durable; discovery yang terputus sebelum selesai diulang.
 - Tes offline memakai dua HTML aktual; tes PostgreSQL terisolasi membuktikan migrasi, impor berulang, rollback, batas varchar, tanggal, reorder, relasi taxonomy/cover serta pengabaian gambar chapter. Tes Native Messaging sintetis juga terhubung sampai PostgreSQL. Parser daftar-novel sudah diuji memakai HTML pengguna berisi 360 URL seri unik; satu judul live telah diverifikasi 43/43 chapter beserta metadata/genre/tag dan cover WebP; eksekusi seluruh katalog belum dibuktikan.
 
 Kriteria penerimaan fixture: satu novel dengan author 에르훗, tahun 2023, total klaim NULL dan raw `? Chapter`, 5 genre, 17 tag, inventory dideduplikasi dari 46 tautan, serta chapter 43 dengan timestamp sumber yang akurat. HTML/teks chapter dipertahankan tanpa iklan/menu/script/komentar; bahasa tema en-US tidak otomatis menjadi bahasa narasi. Pengujian fixture tidak membuktikan seluruh situs sudah tercakup.
@@ -207,3 +207,12 @@ Kriteria penerimaan fixture: satu novel dengan author 에르훗, tahun 2023, tot
 - [PostgreSQL: date/time](https://www.postgresql.org/docs/18/datatype-datetime.html): pemisahan date dan timestamp with time zone.
 - [PostgreSQL: constraints](https://www.postgresql.org/docs/18/ddl-constraints.html): foreign key, unique, check dan deferred constraints.
 - [Sharp: WebP output](https://sharp.pixelplumbing.com/api-output/#webp): konversi WebP dengan opsi lossless.
+
+
+## Antrean worker (migrasi 003)
+
+`crawl_runs` memakai UUID, source_id varchar(63), start_url varchar(2048), options jsonb dan state varchar(24). Timestamp memakai timestamptz(3); last_error varchar(1024). Partial unique index membatasi satu run discovering/running/paused per sumber. Coordinator UUID dan leased_until melindungi takeover; next_request_at menyimpan jadwal limiter sumber. Options mengikat scope resume, sedangkan jumlah worker boleh berubah.
+
+`crawl_jobs` memakai UUID, run_id/source_id, novel_url varchar(2048), ordinal integer, state varchar(24), worker_id varchar(63), lease_version bigint, failure_count smallint, progress jsonb dan timestamp lease/heartbeat/retry. Unique (run_id,source_id,novel_url) menghapus duplikat; partial unique (source_id,novel_url) membatasi satu job running/waiting_verification. Claim memakai FOR UPDATE SKIP LOCKED. Tidak ada transaksi yang menunggu network/browser.
+
+Inventory/content/error/progress/finish melakukan validasi coordinator dan job/version/lease dalam transaksi penulisan yang sama. Heartbeat 10 detik, lease 120 detik; pemilik yang sudah tidak berlaku ditolak. Pause menaikkan versi lease dan mengembalikan pekerjaan aktif ke antrean tanpa menghabiskan retry. Crash takeover memakai hitungan kegagalan terbatas. Koneksi sumber didaftarkan lewat lock pendek; transaksi antar novel tidak memegang lock sumber yang menserialkan seluruh scraping. Status dibaca dengan snapshot repeatable read; JSON laporan hanyalah salinan serial dari database.

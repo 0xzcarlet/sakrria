@@ -2,24 +2,16 @@ import { Command, Option, InvalidArgumentError } from 'commander';
 import { mkdir } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { defaultHome } from '../../app/config.js';
-import { createBrowserSession, type BrowserOptions } from '../../app/source-factory.js';
+import { executeCatalogRun, summarizeCatalogRun } from '../../app/catalog-run.js';
+import type { BrowserOptions } from '../../app/source-factory.js';
 import { loadConfiguration, connectDatabase } from '../../modules/catalog/postgres/database.js';
 import { migrate, requireSchema } from '../../modules/catalog/postgres/migrate.js';
-import { PostgresCatalogRepository } from '../../modules/catalog/postgres/catalog.repository.js';
-import { atomicJson } from '../../shared/filesystem.js';
-import { CatalogCrawlService } from '../../modules/catalog/crawl.service.js';
+import { PostgresCrawlQueue } from '../../modules/catalog/postgres/queue.repository.js';
+import { workerConfiguration } from '../../modules/catalog/worker-config.js';
 import { catalogErrorMessage } from '../../modules/catalog/errors.js';
-import { CatalogSyncService } from '../../modules/catalog/sync.service.js';
-import { WebpAssets } from '../../modules/catalog/webp-assets.js';
-import { SakuraCatalogSource } from '../../modules/sources/sakuranovel/catalog.source.js';
 import { SavedPagesBrowser } from '../../modules/sources/saved-pages.browser.js';
-import { parseCatalogList } from '../../modules/sources/sakuranovel/catalog-list.js';
-import { SakuraSource } from '../../modules/sources/sakuranovel/source.js';
 import { sourceUrl } from '../../modules/sources/sakuranovel/url.js';
-import type { BrowserSession } from '../../modules/browser/ports.js';
 import type { Pool } from 'pg';
-import { CheckpointService } from '../../modules/jobs/checkpoint.service.js';
-import { FileJobRepository } from '../../modules/storage/filesystem/job.repository.js';
 import { acquireLock } from '../../modules/storage/filesystem/process-lock.js';
 import { AppError, assert } from '../../shared/errors.js';
 interface CatalogOptions extends BrowserOptions {
@@ -29,6 +21,8 @@ interface CatalogOptions extends BrowserOptions {
   metadataOnly: boolean;
   limitChapters?: number;
   limitNovels?: number;
+  workers?: number;
+  newRun?: boolean;
 }
 const positive = (v: string) => {
   if (!/^\d+$/.test(v) || !Number.isSafeInteger(Number(v)) || Number(v) < 1)
@@ -62,6 +56,7 @@ function options(cmd: Command) {
     )
     .option('--refresh', 'Ambil ulang isi chapter yang sudah complete', false)
     .option('--metadata-only', 'Ambil metadata/inventory tanpa isi chapter', false)
+    .option('--new-run', 'Ganti run tidak aktif yang belum selesai', false)
     .option(
       '--limit-chapters <n>',
       'Batas chapter baru/refresh per seri untuk percobaan',
@@ -110,10 +105,28 @@ export function registerCatalogCommands(cli: Command) {
       .command('catalog:crawl [url]')
       .description('Jelajahi daftar novel dan sinkronkan setiap seri ke PostgreSQL.'),
   )
+    .option('--workers <n>', 'Jumlah worker, maksimal CATALOG_MAX_WORKERS', positive, 1)
     .option('--limit-novels <n>', 'Batas seri untuk percobaan crawl', positive)
     .action((url: string | undefined, opts: CatalogOptions) =>
       execute('crawl', url ?? 'https://sakuranovel.id/daftar-novel/', [], opts),
     );
+  cli
+    .command('catalog:status')
+    .description('Lihat progres antrean tanpa Chrome.')
+    .option('--run <id>', 'ID run')
+    .action(async (opts: { run?: string }) => {
+      let pool: Pool | undefined;
+      try {
+        loadConfiguration();
+        pool = await connectDatabase();
+        await requireSchema(pool);
+        console.log(JSON.stringify(await new PostgresCrawlQueue(pool).status(opts.run), null, 2));
+      } catch (error) {
+        reportError(error);
+      } finally {
+        await pool?.end();
+      }
+    });
   options(
     cli
       .command('catalog:import <series-html> [chapter-html...]')
@@ -128,18 +141,20 @@ async function execute(
   files: string[],
   opts: CatalogOptions,
 ) {
-  let pool: Pool | undefined,
-    browser: BrowserSession | undefined,
-    release: (() => Promise<void>) | undefined;
+  let pool: Pool | undefined, release: (() => Promise<void>) | undefined;
   const abort = new AbortController();
   const stop = () => {
     abort.abort();
-    void browser?.close().catch(() => {});
   };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   try {
     loadConfiguration();
+    const config = workerConfiguration(kind === 'crawl' ? (opts.workers ?? 1) : 1);
+    assert(
+      kind !== 'crawl' || opts.browser === 'extension' || config.workers === 1,
+      'Playwright hanya mendukung satu worker.',
+    );
     pool = await connectDatabase();
     await requireSchema(pool);
     const home = resolve(opts.dataDir),
@@ -150,9 +165,10 @@ async function execute(
     release = await acquireLock(join(home, 'process.lock'));
     let url: string;
     let chapterUrls: Set<string> | undefined;
+    let savedBrowser: SavedPagesBrowser | undefined;
     if (kind === 'import') {
       const saved = await SavedPagesBrowser.openFiles([input, ...files]);
-      browser = saved;
+      savedBrowser = saved;
       url =
         [...saved.pages.keys()].find((u) => /^\/series\/[a-z0-9-]+\/$/.test(new URL(u).pathname)) ??
         '';
@@ -165,56 +181,23 @@ async function execute(
           /^\/daftar-novel\/(?:page\/\d+\/)?$/.test(new URL(url).pathname),
           'Gunakan halaman katalog /daftar-novel/ atau pagination-nya.',
         );
-      const checkpoint = new CheckpointService(new FileJobRepository(join(storage, 'job')));
-      browser = createBrowserSession(url, home, opts, checkpoint, console.log, abort.signal);
-      await browser.open();
     }
-    const source = new SakuraCatalogSource(browser, join(storage, 'diagnostics'));
-    const assets = new WebpAssets(storage, (u) => source.asset(u));
-    const service = new CatalogSyncService(
-      new PostgresCatalogRepository(pool),
-      source,
-      assets,
-      console.log,
-    );
-    if (kind !== 'crawl') {
-      const result = await service.sync(url, { ...opts, signal: abort.signal, chapterUrls });
-      console.log(
-        `[DONE] ${result.status} | Discovered ${result.discovered}; saved ${result.saved}; skipped ${result.skipped}; pending ${result.pending}.`,
-      );
-      if (kind === 'import')
-        console.log(
-          '[INFO] Chapter yang HTML-nya belum disertakan tetap pending. Lanjutkan dengan catalog:sync untuk mengambil sisanya.',
-        );
-      return;
-    }
-    const reportPath = join(storage, 'crawl-report.json');
-    const reader = new SakuraSource(url, browser, join(storage, 'diagnostics'));
-    const crawl = new CatalogCrawlService(
-      {
-        page: (pageUrl) =>
-          reader.readPage(pageUrl, 'series', (html) => parseCatalogList(html, pageUrl)),
-      },
-      service,
-      console.log,
-      async (report) => {
-        await atomicJson(
-          join(storage, 'crawl-reports', `${report.startedAt.replace(/[:.]/g, '-')}.json`),
-          report,
-        );
-        await atomicJson(reportPath, report);
-      },
-    );
-    const report = await crawl.run(url, { ...opts, signal: abort.signal });
-    console.log(
-      `[DONE] ${report.attempted} attempted | ${report.completed} complete | ${report.unchanged} unchanged | ${report.partial} partial | ${report.metadataOnly} metadata-only | ${report.failures.length} failed | ${report.state}`,
-    );
-    console.log(`[REPORT] ${reportPath}`);
-    if (report.failures.length) process.exitCode = 1;
+    const status = await executeCatalogRun({
+      kind,
+      url,
+      home,
+      storage,
+      pool,
+      options: { ...opts, workers: config.workers, maxWorkers: config.maxWorkers, chapterUrls },
+      signal: abort.signal,
+      log: console.log,
+      savedBrowser,
+    });
+    summarizeCatalogRun(status, console.log);
+    if (status.state === 'with_errors') process.exitCode = 1;
   } catch (error) {
     reportError(error, abort.signal.aborted);
   } finally {
-    await browser?.close().catch(() => {});
     await release?.();
     await pool?.end();
     process.removeListener('SIGINT', stop);

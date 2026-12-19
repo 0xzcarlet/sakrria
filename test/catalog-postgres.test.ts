@@ -37,7 +37,7 @@ test(
     await migrate(pool);
     await migrate(pool);
     await requireSchema(pool);
-    a.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_migrations')).rows[0].n, 2);
+    a.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_migrations')).rows[0].n, 3);
     const root = await temp(t);
     const browser = await SavedPagesBrowser.openFiles([
       'examples/page title novel.html',

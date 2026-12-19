@@ -9,6 +9,7 @@ import type { CatalogRepository, CatalogSource, CatalogAssetStore } from './port
 import type { CatalogChapter, StoredContent } from './models.js';
 import type { SyncResult } from './sync-state.js';
 import { validateSnapshot, validateStoredContent } from './validation.js';
+import { fatalCrawlError } from './errors.js';
 export interface SyncOptions {
   refresh?: boolean;
   metadataOnly?: boolean;
@@ -92,6 +93,11 @@ export class CatalogSyncService {
             : await this.assets.put(snapshot.novel.cover_source_url);
       } catch (error) {
         check();
+        if (
+          fatalCrawlError(error, options.signal) ||
+          (error instanceof Error && 'workerTabClosed' in error)
+        )
+          throw error;
         this.log(
           `[WARNING] Cover tidak tersimpan${error instanceof AppError ? `: ${error.message}` : '; gambar gagal diproses/disimpan'}. Metadata tetap diambil.`,
         );

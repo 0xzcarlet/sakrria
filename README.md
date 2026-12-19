@@ -186,7 +186,8 @@ Compose menyediakan PostgreSQL 18 pada `127.0.0.1:5432`, database/user `sakurano
 | `DATABASE_URL`        | Koneksi `postgresql://user:password@host:port/database`; percent-encode karakter khusus password |
 | `DATABASE_SSL`        | `disable` untuk lokal; `verify-full` untuk server TLS dengan verifikasi sertifikat               |
 | `DATABASE_SSL_CA`     | Path CA tambahan jika diperlukan server TLS                                                      |
-| `PGPOOL_MAX`          | Ukuran pool 1–50, default 4                                                                      |
+| `PGPOOL_MAX`          | Integer positif, default 4; untuk paralel minimal jumlah worker + 2                                                                      |
+| `CATALOG_MAX_WORKERS` | Batas `--workers`, integer positif; default 1 bila env belum diisi |
 | `CATALOG_STORAGE_DIR` | Root file WebP; default `./.sakuranovel-epub/catalog`, dapat diubah lewat `--storage-dir`        |
 
 Jika memakai PostgreSQL yang sudah tersedia, cukup isi DATABASE_URL dengan database yang telah dibuat. Jangan gabungkan parameter SSL pada URL dengan DATABASE_SSL; konfigurasi memakai satu sumber pengaturan TLS. File `.env` diabaikan Git. Untuk mencadangkan katalog, simpan database **dan** direktori WebP.
@@ -227,7 +228,7 @@ Untuk percobaan singkat, tambahkan `--limit-chapters 2`. Untuk metadata saja, gu
 npm run catalog:crawl -- --browser extension --limit-novels 2 --limit-chapters 2
 ```
 
-Setelah uji kecil, hilangkan kedua limit untuk memproses seluruh daftar yang terdeteksi. Default halaman awal adalah `https://sakuranovel.id/daftar-novel/`, sesuai link Novel di HTML contoh. Crawler mengikuti link seri dan pagination yang terlihat, satu seri/chapter pada satu waktu. Struktur asing, pagination ambigu/loop, atau load-more yang belum didukung menghentikan proses. Saat dijalankan ulang, crawler mulai discovery katalog dari awal, lalu melewati isi complete; belum ada antrian posisi halaman yang persisten.
+Setelah uji kecil, hilangkan kedua limit untuk memproses seluruh daftar yang terdeteksi. Default halaman awal adalah `https://sakuranovel.id/daftar-novel/`, sesuai link Novel di HTML contoh. Crawler mengikuti link seri dan pagination yang terlihat. Default satu worker; setiap worker memegang satu novel dan membaca chapter berurutan. Struktur asing, pagination ambigu/loop, atau load-more yang belum didukung menghentikan discovery. Setelah discovery selesai, URL unik disimpan di PostgreSQL sebelum worker mulai. Run terputus melanjutkan antrean tersimpan tanpa mengulang discovery yang sudah selesai.
 
 **Daftar terverifikasi dari HTML pengguna:** `examples/daftar sakura novel .html` memuat 360 URL seri unik pada snapshot ini. Navigasi A–Z hanya anchor dalam satu halaman; tidak ada pagination/load-more pada file tersebut. Parser hanya membaca `.novellist-blc ul > li > a.series`, mempertahankan urutan daftar, mengabaikan link menu/related di luar blok, dan menghapus duplikat berdasarkan URL canonical. Judul sama dengan URL berbeda tetap menjadi seri terpisah. Angka 360 bukan konstanta program. Tes memakai HTML daftar aktual, tetapi eksekusi crawling live seluruh seri belum dibuktikan.
 
@@ -243,9 +244,45 @@ Setiap judul tetap membuka daftar chapter terbaru, lalu membandingkan URL/ID, la
 - Log `[DIFF]` menampilkan jumlah source/stored/added/changed/removed/pending; `[SAVED]` menunjukkan progres hanya untuk chapter yang perlu diambil. `--refresh` tetap memaksa pengambilan ulang isi.
 - Perubahan narasi yang tidak mengubah URL, label atau tanggal daftar tidak bisa dideteksi dari inventory saja; gunakan `--refresh` untuk memeriksa ulang kasus tersebut.
 
-`CatalogCrawlService` memproses judul satu per satu. Judul unchanged/complete langsung diikuti judul berikutnya. Kegagalan parser/metadata suatu judul dicatat dan crawler melanjutkan judul selanjutnya; job berakhir dengan exit 1 bila ada judul gagal. Chapter yang sempat tersimpan tetap aman. Gangguan global seperti database terputus, schema rusak, browser terputus, penolakan akses eksplisit atau Ctrl+C menghentikan job, bukan mengulang judul tanpa batas. Challenge tetap menunggu penyelesaian manual di tab Chrome.
+`CatalogWorkerPool` membagi novel lewat klaim PostgreSQL atomik (`FOR UPDATE SKIP LOCKED`). Satu novel hanya memiliki satu pemilik aktif. Judul unchanged/complete langsung diikuti judul berikutnya. Kegagalan parser/metadata dicatat dan worker mengambil judul selanjutnya; exit 1 bila ada judul gagal. Chapter yang sudah tersimpan tetap aman.
 
-Laporan terbaru ada di `<CATALOG_STORAGE_DIR>/crawl-report.json`, dan riwayat tiap run pada `crawl-reports/<startedAt>.json`. Progres diperbarui setiap chapter dan judul, termasuk saved/cached/pending, judul yang sedang berjalan, daftar kegagalan dan status akhir. Run dengan limit ditandai limited/partial; tidak mengklaim seluruh katalog lengkap. Resume memulai discovery katalog dari awal dan melewati konten yang sudah lengkap.
+### Menjalankan beberapa worker Chrome
+
+Isi `.env` sesuai kapasitas mesin/database, misalnya:
+
+```dotenv
+CATALOG_MAX_WORKERS=8
+PGPOOL_MAX=10
+```
+
+Untuk **5 worker**, cukup **satu command**, satu proses CLI, dan satu Chrome dengan lima tab:
+
+```sh
+npm run build
+npm run db:migrate
+npm run catalog:crawl -- --browser extension --workers 5
+```
+
+Reload ekstensi **0.3.0** di `chrome://extensions` terlebih dahulu. Saat `[CONNECT]`, hubungkan satu tab SakuraNovel lewat popup. Tab tersebut menjadi worker pertama; tab lain dibuat otomatis di background sebagai `about:blank` dan navigasi pertamanya melewati limiter yang sama. Tidak perlu membuka lima terminal atau lima instance Chrome. Default `--workers 1`; nilai di atas `CATALOG_MAX_WORKERS` ditolak. Tanpa env tersebut, batasnya 1. Tidak ada batas tetap lima pada CLI, bridge, atau ekstensi. Playwright tetap satu worker.
+
+Pilot kecil:
+
+```sh
+npm run catalog:crawl -- --workers 2 --limit-novels 4 --limit-chapters 2
+npm run catalog:status
+# Status run tertentu, tanpa koneksi Chrome:
+npm run catalog:status -- --run <run-id>
+```
+
+Jeda minimal **3 detik berlaku bersama untuk semua worker**, termasuk navigasi awal, cover dan retry; `--delay-ms` dapat memperlambatnya. Paralel membantu saat menunggu halaman/DB, sehingga lima worker tidak berarti lima kali laju request. Jika satu tab menampilkan challenge, seluruh request baru menunggu; snapshot DOM dan heartbeat tetap berjalan. Popup menampilkan status worker dan tombol menuju tab untuk verifikasi manual. Retry HTTP sementara memakai cooldown bersama; penolakan eksplisit, retry HTTP habis, database/bridge putus menghentikan dan mem-pause run.
+
+Heartbeat setiap 10 detik memperpanjang lease 120 detik. Setiap penulisan inventory, konten, error dan progres memeriksa coordinator/job/version dalam transaksi yang sama, sehingga respons worker lama tidak dapat menimpa data. Request bersifat at-least-once; penyimpanan idempotent. Tab worker yang ditutup diganti otomatis; maksimum tiga percobaan dengan jeda 30/120 detik. Kesalahan parser deterministik langsung gagal untuk novel itu dan lanjut novel berikutnya.
+
+Ctrl+C mem-pause run, melepas lease tanpa menambah hitungan kegagalan, dan menutup tab buatan pool saja. Tab pertama milik pengguna tetap terbuka. Ekstensi mencatat ID tab buatan pool di `chrome.storage.session` untuk pembersihan setelah koneksi terputus. Hanya satu coordinator aktif per sumber; process lock juga mencegah CLI lain memakai bridge yang sama.
+
+Jalankan **command yang sama** untuk resume. Jumlah worker boleh diganti, tetapi scope pekerjaan (`--refresh`, limit, metadata-only, lokasi penyimpanan) harus sama. Untuk mengganti scope run yang belum selesai, gunakan `--new-run`; command ini hanya berlaku setelah coordinator lama berhenti/lease kedaluwarsa. Run lama dibatalkan dan konten complete tetap dipakai. Setelah run terminal selesai, command berikutnya membuka run baru dan mengecek inventory terbaru.
+
+PostgreSQL (`crawl_runs`, `crawl_jobs`, migrasi `003_crawl_queue.sql`) menjadi sumber status utama. Laporan serial terbaru ada di `<CATALOG_STORAGE_DIR>/crawl-report.json`, dan riwayat tiap run di `crawl-reports/<run-id>.json`. Progres diperbarui setiap chapter/judul. Kegagalan parser menyimpan diagnostik per run/job/lease di `diagnostics/`. Run dengan batas novel atau chapter yang belum selesai ditandai `partial`; daftar job dan options memperlihatkan cakupannya. Pengujian pool mencakup enam worker sintetis dan PostgreSQL terisolasi; seluruh katalog live belum dibuktikan.
 
 File cover katalog tersimpan pada `<CATALOG_STORAGE_DIR>/assets/<sha256>.webp` dengan konversi lossless, orientasi normal, tanpa resize. Database menyimpan path relatif, dimensi dan hash. Pipeline EPUB tetap memakai PNG/cache lokal semula; command katalog tidak membuat EPUB dan tidak mengubah cache EPUB yang ada.
 

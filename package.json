@@ -36,7 +36,8 @@
     "catalog:sync": "node dist/cli.js catalog:sync",
     "catalog:import": "node dist/cli.js catalog:import",
     "catalog:crawl": "node dist/cli.js catalog:crawl",
-    "test:postgres": "npm run build && node scripts/test-postgres.mjs"
+    "test:postgres": "npm run build && node scripts/test-postgres.mjs",
+    "catalog:status": "node dist/cli.js catalog:status"
   },
   "dependencies": {
     "cheerio": "1.2.0",

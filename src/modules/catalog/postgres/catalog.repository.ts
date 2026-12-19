@@ -9,6 +9,8 @@ import type {
 } from '../models.js';
 import { assert } from '../../../shared/errors.js';
 import type { CatalogSyncState } from '../sync-state.js';
+import type { JobLease } from '../queue.js';
+import { guardJob, guardStandalone } from './job-guard.js';
 import { transaction } from './database.js';
 const novelColumns = [
   'id',
@@ -76,7 +78,16 @@ async function upsert(
   );
 }
 export class PostgresCatalogRepository implements CatalogRepository {
-  constructor(private readonly pool: Pool) {}
+  constructor(
+    private readonly pool: Pool,
+    private readonly lease?: JobLease,
+  ) {}
+  private async guard(client: PoolClient, sourceId: string, url: string) {
+    if (this.lease) {
+      await guardJob(client, this.lease);
+      assert(url === this.lease.url, 'Job tidak memiliki novel ini.', 3);
+    } else await guardStandalone(client, sourceId);
+  }
   async getSyncState(novelId: string): Promise<CatalogSyncState | null> {
     const client = await this.pool.connect();
     try {
@@ -121,17 +132,17 @@ export class PostgresCatalogRepository implements CatalogRepository {
   async saveInventory(snapshot: CatalogSnapshot, cover: StoredAsset | null) {
     await transaction(this.pool, async (client) => {
       const { novel, chapters, source } = snapshot;
-      await client.query('SELECT pg_advisory_xact_lock(hashtext($1),3)', [source.id]);
-      const existingSource = await client.query(
-        'SELECT base_url FROM sources WHERE id=$1 FOR UPDATE',
-        [source.id],
-      );
+      await this.guard(client, source.id, novel.source_url);
+      const existingSource = await client.query('SELECT base_url FROM sources WHERE id=$1', [
+        source.id,
+      ]);
       assert(
         !existingSource.rowCount || existingSource.rows[0].base_url === source.base_url,
         'ID sumber sudah terdaftar untuk situs berbeda.',
         3,
       );
-      await upsert(client, 'sources', ['id', 'name', 'base_url'], { ...source });
+      if (!this.lease) await upsert(client, 'sources', ['id', 'name', 'base_url'], { ...source });
+      else assert(existingSource.rowCount, 'Sumber job belum terdaftar.');
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1),2)', [novel.id]);
       if (cover) await upsert(client, 'assets', assetColumns, { ...cover });
       await upsert(client, 'novels', novelColumns, { ...novel, source_id: source.id });
@@ -173,7 +184,9 @@ export class PostgresCatalogRepository implements CatalogRepository {
         ['tags', 'novel_tags', 'tag_slug', novel.tags],
       ] as const) {
         await client.query(`DELETE FROM ${relation} WHERE novel_id=$1`, [novel.id]);
-        for (const entry of entries as Taxonomy[]) {
+        for (const entry of [...(entries as Taxonomy[])].sort((a, b) =>
+          a.slug.localeCompare(b.slug),
+        )) {
           await upsert(
             client,
             table,
@@ -198,6 +211,11 @@ export class PostgresCatalogRepository implements CatalogRepository {
   }
   async saveContent(novelId: string, ref: CatalogChapter, content: StoredContent) {
     await transaction(this.pool, async (client) => {
+      const novel = (
+        await client.query('SELECT source_id,source_url FROM novels WHERE id=$1', [novelId])
+      ).rows[0];
+      assert(novel, 'Novel belum terdaftar.');
+      await this.guard(client, novel.source_id, novel.source_url);
       const owner = await client.query(
         'SELECT id FROM chapters WHERE id=$1 AND novel_id=$2 FOR UPDATE',
         [ref.id, novelId],
@@ -242,9 +260,19 @@ export class PostgresCatalogRepository implements CatalogRepository {
     });
   }
   async recordFailure(id: string, message: string) {
-    await this.pool.query('UPDATE chapters SET last_attempt_at=now(),last_error=$2 WHERE id=$1', [
-      id,
-      [...message].slice(0, 1024).join(''),
-    ]);
+    await transaction(this.pool, async (client) => {
+      const novel = (
+        await client.query(
+          'SELECT n.source_id,n.source_url FROM chapters c JOIN novels n ON c.novel_id=n.id WHERE c.id=$1',
+          [id],
+        )
+      ).rows[0];
+      assert(novel, 'Chapter belum terdaftar.');
+      await this.guard(client, novel.source_id, novel.source_url);
+      await client.query('UPDATE chapters SET last_attempt_at=now(),last_error=$2 WHERE id=$1', [
+        id,
+        [...message].slice(0, 1024).join(''),
+      ]);
+    });
   }
 }

@@ -19,7 +19,7 @@ export async function databaseConfig(env: NodeJS.ProcessEnv = process.env): Prom
     'DATABASE_URL harus memakai postgres:// atau postgresql://.',
   );
   const max = Number(env.PGPOOL_MAX ?? 4);
-  assert(Number.isSafeInteger(max) && max >= 1 && max <= 50, 'PGPOOL_MAX harus 1–50.');
+  assert(Number.isSafeInteger(max) && max >= 1, 'PGPOOL_MAX harus integer positif yang aman.');
   const tls = env.DATABASE_SSL ?? 'disable';
   assert(['disable', 'verify-full'].includes(tls), 'DATABASE_SSL harus disable atau verify-full.');
   assert(

@@ -6,6 +6,11 @@ import { SakuraSource } from './source.js';
 import { parseChapter } from './parser.js';
 import { pagePublication } from './catalog-parser.js';
 import { load } from 'cheerio';
+export const SAKURA_CATALOG_SOURCE = {
+  id: 'sakuranovel',
+  name: 'SakuraNovel',
+  base_url: 'https://sakuranovel.id/',
+};
 export class SakuraCatalogSource implements CatalogSource {
   private current?: SakuraSource;
   constructor(
@@ -22,7 +27,7 @@ export class SakuraCatalogSource implements CatalogSource {
       ...(dates.get(c.url) ?? { listed_published_date: null, listed_published_raw: null }),
     }));
     return {
-      source: { id: 'sakuranovel', name: 'SakuraNovel', base_url: 'https://sakuranovel.id/' },
+      source: SAKURA_CATALOG_SOURCE,
       novel: metadata,
       chapters,
       orderVerified: manifest.orderStatus === 'verified',

@@ -225,7 +225,8 @@ test('extension worker binds one tab, rejects off-domain navigation and ignores 
         a.equal(opts.target.tabId, 7);
         if (opts.func?.name === 'downloadAsset') {
           a.equal(opts.world, 'ISOLATED');
-          a.deepEqual(opts.args, ['https://sakuranovel.id/cover.png', 'same-origin']);
+          a.deepEqual(opts.args.slice(0, 2), ['https://sakuranovel.id/cover.png', 'same-origin']);
+          a.equal(typeof opts.args[2], 'string');
           return [{ result: { ok: true, mime: 'image/png', base64: 'AQID' } }];
         }
         reads++;

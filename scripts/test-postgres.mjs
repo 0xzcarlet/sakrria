@@ -49,7 +49,13 @@ try {
   }
   const result = spawnSync(
     process.execPath,
-    ['--import', 'tsx', '--test', 'test/catalog-postgres.test.ts'],
+    [
+      '--import',
+      'tsx',
+      '--test',
+      'test/catalog-postgres.test.ts',
+      'test/catalog-queue-postgres.test.ts',
+    ],
     { stdio: 'inherit', env: { ...process.env, TEST_DATABASE_URL: url } },
   );
   if (result.error) throw result.error;

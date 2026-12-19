@@ -33,8 +33,12 @@ export function base64(bytes) {
 }
 
 // Self-contained so Chrome can serialize this function into the bound page's isolated world.
-export async function downloadAsset(input, credentials = 'omit') {
+export async function downloadAsset(input, credentials = 'omit', cancelKey) {
   const abort = new AbortController();
+  if (cancelKey) {
+    globalThis.__sakuraAssetRequests ??= new Map();
+    globalThis.__sakuraAssetRequests.set(cancelKey, abort);
+  }
   const timer = setTimeout(() => abort.abort(), 45000);
   try {
     const url = new URL(input);
@@ -86,5 +90,6 @@ export async function downloadAsset(input, credentials = 'omit') {
     return { ok: false, code: 1 };
   } finally {
     clearTimeout(timer);
+    if (cancelKey) globalThis.__sakuraAssetRequests?.delete(cancelKey);
   }
 }

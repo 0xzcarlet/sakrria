@@ -142,7 +142,11 @@ export class SakuraSource implements Source {
       observed = html;
       return parse(html);
     } catch (e) {
-      if (e instanceof AppError && [4, 130].includes(e.exitCode)) throw e;
+      if (
+        e instanceof AppError &&
+        ([4, 130].includes(e.exitCode) || e.retryable || 'workerTabClosed' in e)
+      )
+        throw e;
       if (!observed) throw e;
       const original = failure instanceof AppError ? failure : e;
       const reason = original instanceof AppError ? original.message : 'Parsing halaman gagal.';

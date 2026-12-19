@@ -1,4 +1,5 @@
-import { ExtensionTransport } from './transport.js';
+import type { SourceLimiter } from '../source-limiter.js';
+import { ExtensionTransport, type WorkerScope } from './transport.js';
 import { waitForPage, pageState } from '../verification.js';
 import { type Log } from '../../../shared/logging.js';
 import { assert } from '../../../shared/errors.js';
@@ -7,6 +8,11 @@ import { sleep, httpError, retry } from '../../../shared/runtime.js';
 import { sourceUrl } from '../../sources/sakuranovel/url.js';
 import { validateAssetUrl, type BrowserPolicy } from '../policy.js';
 import type { BrowserSession } from '../ports.js';
+export interface ExtensionChannel {
+  transport: ExtensionTransport;
+  scope: () => WorkerScope | undefined;
+  limiter: SourceLimiter;
+}
 export class ExtensionBrowser implements BrowserSession {
   private last = 0;
   private closed = false;
@@ -18,19 +24,22 @@ export class ExtensionBrowser implements BrowserSession {
     private log: Log,
     private verification: (waiting: boolean) => Promise<void>,
     private signal?: AbortSignal,
+    private channel?: ExtensionChannel,
   ) {
-    this.transport = new ExtensionTransport(home, log, signal);
+    this.transport = channel?.transport ?? new ExtensionTransport(home, log, signal);
   }
   async open() {
+    if (this.channel) return;
     await this.transport.open();
     await this.transport.request('ping');
     this.log('[CONNECTED] Chrome harian terhubung.');
   }
   async close() {
     this.closed = true;
-    await this.transport.close();
+    if (!this.channel) await this.transport.close();
   }
   private async pace() {
+    if (this.channel) return this.channel.limiter.permit(this.signal);
     await sleep(
       Math.max(0, Math.max(3000, this.delay, this.policy.minDelayMs) - (Date.now() - this.last)),
       this.signal,
@@ -43,10 +52,14 @@ export class ExtensionBrowser implements BrowserSession {
     return retry(
       async () => {
         await this.pace();
-        let current = await this.transport.request('navigate', {
-          url,
-          ...(attempt++ > 0 ? { reload: true } : {}),
-        });
+        let current = await this.transport.request(
+          'navigate',
+          {
+            url,
+            ...(attempt++ > 0 ? { reload: true } : {}),
+          },
+          this.channel?.scope(),
+        );
         assert(
           typeof current?.html === 'string' && typeof current?.url === 'string',
           'Respons halaman ekstensi tidak valid.',
@@ -61,7 +74,7 @@ export class ExtensionBrowser implements BrowserSession {
                 initial = false;
                 return current.html;
               }
-              current = await this.transport.request('snapshot');
+              current = await this.transport.request('snapshot', {}, this.channel?.scope());
               assert(
                 typeof current?.html === 'string' && typeof current?.url === 'string',
                 'Snapshot ekstensi tidak valid.',
@@ -86,7 +99,10 @@ export class ExtensionBrowser implements BrowserSession {
         );
       },
       this.log,
-      (ms) => sleep(ms, this.signal),
+      async (ms) => {
+        await this.channel?.limiter.cooldown(ms);
+        await sleep(ms, this.signal);
+      },
     );
   }
 
@@ -95,7 +111,7 @@ export class ExtensionBrowser implements BrowserSession {
     return retry(
       async () => {
         await this.pace();
-        const data = await this.transport.request('asset', { url });
+        const data = await this.transport.request('asset', { url }, this.channel?.scope());
         assert(
           typeof data?.base64 === 'string' &&
             data.base64.length <= 28 * 1024 * 1024 &&
@@ -107,7 +123,10 @@ export class ExtensionBrowser implements BrowserSession {
         return bytes;
       },
       this.log,
-      (ms) => sleep(ms, this.signal),
+      async (ms) => {
+        await this.channel?.limiter.cooldown(ms);
+        await sleep(ms, this.signal);
+      },
     );
   }
 }

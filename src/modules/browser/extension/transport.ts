@@ -6,6 +6,17 @@ import { AppError } from '../../../shared/errors.js';
 import { type Log } from '../../../shared/logging.js';
 import { httpError } from '../../../shared/runtime.js';
 import { frame, FrameDecoder } from './protocol.js';
+export interface WorkerScope {
+  workerId: string;
+  jobId: string;
+  leaseVersion: string;
+}
+export class WorkerTabClosedError extends AppError {
+  readonly workerTabClosed = true;
+  constructor() {
+    super('Tab worker ditutup; job akan dicoba ulang.', 1);
+  }
+}
 export const bridgePath = (home: string) => join(home, 'extension.sock');
 export class ExtensionTransport {
   private server?: Server;
@@ -13,7 +24,12 @@ export class ExtensionTransport {
   private id = 0;
   private pending = new Map<
     number,
-    { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }
+    {
+      resolve: (v: any) => void;
+      reject: (e: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+      scope?: WorkerScope;
+    }
   >();
   private rejectOpen?: (e: Error) => void;
   private stopped = false;
@@ -74,9 +90,17 @@ export class ExtensionTransport {
               if (!m || !Number.isSafeInteger(m.id)) throw new Error('Protocol');
               const p = this.pending.get(m.id);
               if (!p) continue;
+              if (
+                p.scope &&
+                (m.workerId !== p.scope.workerId ||
+                  m.jobId !== p.scope.jobId ||
+                  m.leaseVersion !== p.scope.leaseVersion)
+              )
+                throw new Error('Worker response mismatch');
               clearTimeout(p.timer);
               this.pending.delete(m.id);
               if (m.ok === true) p.resolve(m.result);
+              else if (p.scope && m.kind === 'tab_closed') p.reject(new WorkerTabClosedError());
               else if (Number.isInteger(m.status) && m.status >= 400 && m.status <= 599)
                 p.reject(
                   httpError(m.status, typeof m.retryAfter === 'string' ? m.retryAfter : undefined),
@@ -130,17 +154,17 @@ export class ExtensionTransport {
     }
     this.pending.clear();
   }
-  request(method: string, params: unknown = {}): Promise<any> {
+  request(method: string, params: unknown = {}, scope?: WorkerScope): Promise<any> {
     if (!this.socket || this.stopped)
       return Promise.reject(new AppError('Ekstensi belum terhubung.', 130));
     const id = ++this.id;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new AppError('Ekstensi tidak merespons; antrean dihentikan.'));
+        reject(new AppError('Ekstensi tidak merespons; antrean dihentikan.', 130));
       }, 90000);
-      this.pending.set(id, { resolve, reject, timer });
-      this.socket!.write(frame({ id, method, params }));
+      this.pending.set(id, { resolve, reject, timer, scope });
+      this.socket!.write(frame({ id, method, params, ...scope }));
     });
   }
   async close() {

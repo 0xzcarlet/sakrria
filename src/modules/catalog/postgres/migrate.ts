@@ -38,7 +38,7 @@ export async function requireSchema(pool: Pool) {
   const result = await pool.query("SELECT to_regclass('catalog_migrations') AS table_name");
   assert(result.rows[0]?.table_name, 'Schema katalog belum dibuat. Jalankan db:migrate.');
   const applied = await pool.query('SELECT version FROM catalog_migrations WHERE version=$1', [
-    '002_sources.sql',
+    '003_crawl_queue.sql',
   ]);
   assert(applied.rowCount, 'Schema katalog belum lengkap. Jalankan db:migrate.');
 }
