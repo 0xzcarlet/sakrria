@@ -19,7 +19,7 @@
   ],
   "scripts": {
     "check": "tsc --noEmit && tsc -p tsconfig.test.json",
-    "build": "tsc",
+    "build": "node scripts/build.mjs",
     "start": "node dist/cli.js",
     "dev": "node --import tsx src/cli.ts",
     "test": "node --import tsx --test test/*.test.ts",

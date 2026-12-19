@@ -1,14 +1,11 @@
 import test from 'node:test';
 import a from 'node:assert/strict';
 import { book, temp } from './helpers.js';
-import { approve, audit, validateManifest } from '../src/order.js';
-import {
-  parseEvidence,
-  resolveFromEvidence,
-  inspectOrder,
-  evidenceDigest,
-} from '../src/inspection.js';
-import { Checkpoint } from '../src/pipeline.js';
+import { approve, audit, validateManifest } from '../src/modules/novel/order.js';
+import { parseEvidence } from '../src/modules/sources/sakuranovel/parser.js';
+import { resolveFromEvidence, evidenceDigest } from '../src/modules/novel/evidence.js';
+import { inspectOrder } from '../src/app/workflows.js';
+import { Checkpoint } from '../src/app/workflows.js';
 const mock = (m: ReturnType<typeof book>) => {
   const candidate = audit(m).candidate;
   return candidate.map((c, i) =>
@@ -73,7 +70,7 @@ test('inspection checkpoint resumes without revisiting verified evidence', async
 
 test('finish visits all chapters once in contiguous reading order and builds entirely from that cache', async (t) => {
   const { FakeSource } = await import('./helpers.js');
-  const { collect } = await import('../src/pipeline.js');
+  const { collect } = await import('../src/app/workflows.js');
   const { join } = await import('node:path');
   const root = await temp(t),
     m = book([

@@ -1,6 +1,6 @@
 # Spesifikasi produk — sakuranovel-epub
 
-Diperbarui 17 Desember 2026. Dokumen ini merangkum kontrak produk saat ini setelah revisi implementasi. Cara menjalankan ada di [README.md](README.md); instalasi Chrome di [ekstensi/README.md](ekstensi/README.md).
+Diperbarui 19 Desember 2026. Dokumen ini merangkum kontrak produk saat ini setelah revisi implementasi. Cara menjalankan ada di [README.md](README.md); instalasi Chrome di [ekstensi/README.md](ekstensi/README.md).
 
 ## Tujuan dan scope
 
@@ -9,6 +9,14 @@ CLI desktop lokal menerima satu URL seri SakuraNovel atau manifest HTML/XHTML lo
 Stack: Node.js 24+, TypeScript strict/ESM, Commander, Cheerio, Playwright, fflate, fast-xml-parser, Sharp, node:test dan tsx. Storage memakai JSON dan file lokal, tanpa server database atau layanan eksternal.
 
 Target Chrome harian memakai ekstensi Manifest V3 + Native Messaging pada macOS/Linux. Playwright dengan browser terlihat dan importer offline tetap tersedia. Native host Windows belum didukung.
+
+## Arsitektur dan perluasan
+
+Implementasi memakai satu proses dengan modul `novel`, `sources`, `browser`, `content`, `scraping`, `storage`, `jobs` dan `epub`. `interfaces/cli` menangani interaksi terminal; `app` mengoordinasikan workflow dan memasang adapter. Aturan order/evidence terpisah dari parsing situs, browser dan penyimpanan.
+
+Service menerima port penyimpanan, sumber, aset dan output melalui dependency injection. Collection terpisah dari ekspor; modul baru dapat mengumpulkan data tanpa membuat EPUB. Adapter filesystem tetap memakai format cache/identitas yang sama. Entrypoint `dist/cli.js` dan `dist/native-host.js` tetap tersedia. Tes arsitektur melarang dependensi modul menuju app/CLI, akses IO langsung pada service bisnis dan circular imports.
+
+Perluasan yang diminta berikutnya adalah katalog PostgreSQL beserta metadata lengkap dan sinkronisasi banyak seri. Tahap tersebut belum diimplementasikan: perlu model katalog tersendiri, perluasan parser/fixture, migrasi, upsert/transaksi dan job sync. Genre, deskripsi dan tanggal terbit hanya disimpan bila tersedia di sumber; tanggal terbit harus dibedakan dari waktu scraping. Rencana dan referensi teknis ada di [README](README.md#struktur-kode-dan-penambahan-modul).
 
 ## Kontrak workflow
 
@@ -75,4 +83,4 @@ Target Chrome harian memakai ekstensi Manifest V3 + Native Messaging pada macOS/
 
 Automated tests memakai fixture sintetis. Cakupan mencakup order/dual-number/gap, evidence/review basi, discovery/pagination, sanitizer/aset, native host/socket, HTTP/retry, challenge, interupsi/resume, scan berurutan, duplikasi isi, ZIP/XML/nav-spine dan atomic publish. Ringkasan hasil aktual ada di README.
 
-Di luar scope: SaaS, web UI, REST API publik, DB server, batch banyak seri, translasi AI, bypass challenge, publikasi eksternal dan deployment ke e-reader. Kompatibilitas perangkat Bigme serta kelengkapan upstream perlu pemeriksaan nyata tersendiri.
+Di luar scope: SaaS, web UI, REST API publik, DB server dan batch banyak seri (tahap berikutnya), translasi AI, bypass challenge, publikasi eksternal dan deployment ke e-reader. Kompatibilitas perangkat Bigme serta kelengkapan upstream perlu pemeriksaan nyata tersendiri.

@@ -3,9 +3,9 @@ node_modules/
 dist/
 output/
 .sakuranovel-epub/
-browser/
-cache/
-assets/
+/browser/
+/cache/
+/assets/
 reports/
 .env*
 *.tmp

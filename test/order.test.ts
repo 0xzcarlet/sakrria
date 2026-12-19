@@ -1,6 +1,12 @@
 import test from 'node:test';
 import a from 'node:assert/strict';
-import { approve, ordered, reviewTemplate, validateManifest, chapterRef } from '../src/order.js';
+import {
+  approve,
+  ordered,
+  reviewTemplate,
+  validateManifest,
+  chapterRef,
+} from '../src/modules/novel/order.js';
 import { book } from './helpers.js';
 test('AC02 1000 descending including prologue; stable IDs and contiguous sequence', () => {
   const m = book(Array.from({ length: 1000 }, (_, i) => `Chapter ${999 - i}`));

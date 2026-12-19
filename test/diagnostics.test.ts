@@ -2,11 +2,11 @@ import test from 'node:test';
 import a from 'node:assert/strict';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { pageDiagnostics } from '../src/diagnostics.js';
-import { SakuraSource } from '../src/sources/sakuranovel.js';
-import { waitForPage } from '../src/browser.js';
-import { AppError } from '../src/types.js';
-import { readJson } from '../src/util.js';
+import { pageDiagnostics } from '../src/modules/sources/diagnostics.js';
+import { SakuraSource } from '../src/modules/sources/sakuranovel/source.js';
+import { waitForPage } from '../src/modules/browser/verification.js';
+import { AppError } from '../src/shared/errors.js';
+import { readJson } from '../src/shared/filesystem.js';
 import { temp } from './helpers.js';
 const url = 'https://sakuranovel.id/series/synthetic/';
 test('diagnostics reports DOM shape while omitting narrative, scripts, form values and URL queries', () => {

@@ -4,9 +4,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { temp } from './helpers.js';
-import { atomicJson, readJson } from '../src/util.js';
-import { seriesDir } from '../src/cache.js';
-import type { ChapterCache } from '../src/types.js';
+import { atomicJson, readJson } from '../src/shared/filesystem.js';
+import { seriesDir } from '../src/modules/storage/filesystem/chapter-cache.js';
+import type { ChapterCache } from '../src/modules/novel/models.js';
 
 test('AC10 real SIGINT checkpoint survives and CLI resumes without rewriting completed cache', async (t) => {
   if (process.platform === 'win32') {

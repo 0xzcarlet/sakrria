@@ -1,9 +1,9 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chapterRef, manifest } from '../src/order.js';
-import type { ChapterRef, Manifest } from '../src/types.js';
-import type { Source } from '../src/sources/source.js';
+import { chapterRef, manifest } from '../src/modules/novel/order.js';
+import type { ChapterRef, Manifest } from '../src/modules/novel/models.js';
+import type { Source } from '../src/modules/sources/ports.js';
 export async function temp(t: { after: (fn: () => Promise<void>) => void }) {
   const root = await mkdtemp(join(tmpdir(), 'sakura-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));

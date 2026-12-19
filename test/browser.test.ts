@@ -1,7 +1,11 @@
 import test from 'node:test';
 import a from 'node:assert/strict';
-import { waitForPage, pageState, type VerificationPage } from '../src/browser.js';
-import { AppError } from '../src/types.js';
+import {
+  waitForPage,
+  pageState,
+  type VerificationPage,
+} from '../src/modules/browser/verification.js';
+import { AppError } from '../src/shared/errors.js';
 const url = 'https://sakuranovel.id/synthetic/';
 for (const stage of ['discovery', 'collection'])
   test(`AC07 ${stage}: challenge pauses with no navigation then resumes same identity`, async () => {

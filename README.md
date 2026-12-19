@@ -166,6 +166,66 @@ Contoh manifest:
 
 `author`, `cover`, dan metadata `rights` opsional. Default selector isi `#chapter-content`; selector harus menunjuk satu kontainer utuh. File, gambar dan symlink harus berada dalam direktori manifest. Importer tidak mengakses jaringan. Gabungkan bagian chapter yang dipaginasi sebelum import.
 
+## Struktur kode dan penambahan modul
+
+Aplikasi memakai satu proses dengan modul terpisah. CLI menangani argumen, signal dan process lock; workflow aplikasi mengoordinasikan service. Service menerima interface melalui dependency injection, sehingga pengumpulan data dapat dipakai tanpa mengekspor EPUB.
+
+```text
+src/
+  cli.ts                       # entrypoint tetap: dist/cli.js
+  native-host.ts               # entrypoint tetap untuk registrasi Chrome
+  interfaces/cli/              # command, opsi dan lifecycle terminal
+  app/                         # workflow, konfigurasi dan composition root
+  modules/
+    novel/                     # model, identitas, audit, order dan evidence
+    sources/                   # Source/InspectionSource; parser SakuraNovel dan import lokal
+    browser/                   # BrowserSession; Playwright dan ekstensi/native messaging
+    content/                   # sanitizer dan penyimpanan ilustrasi
+    scraping/                  # ManifestService, InspectionService, CollectionService
+    storage/                   # JobRepository, validasi cache, adapter filesystem dan lock
+    jobs/                      # checkpoint dan pemeriksaan status
+    epub/                      # ExportService, builder, validator dan adapter output
+  shared/                      # error, hash, URL, XML, logging dan utilitas IO
+```
+
+Aturan dependensi:
+
+- `novel` berisi aturan domain dan hanya bergantung pada domain/shared.
+- Service bisnis memakai port `Source`, `JobRepository`, `ContentAssetsFactory`, `JobCheckpoint` dan `BookOutput`. File JSON, browser dan publikasi file berada di adapter.
+- `app/composition.ts` memasang dependency. Gunakan `createJobServices(dependencies)` untuk adapter lain, atau `createFileServices(root)` untuk penyimpanan lokal saat ini.
+- `NovelWorkflow` menyatukan command aplikasi. `app/workflows.ts` menyediakan convenience API berbasis direktori untuk script lokal.
+- Modul tidak mengimpor `app` atau `interfaces`. Tes arsitektur memeriksa batas tersebut, akses IO service dan circular imports.
+
+Contoh penggunaan service secara terpisah:
+
+```ts
+const services = createJobServices({ repository, assets, output });
+const manifest = await services.manifests.prepare(source, {}, services.checkpoint);
+await services.collection.collect(source, manifest, services.checkpoint, log, {});
+// Ekspor dipanggil hanya jika diperlukan oleh workflow pemakai.
+await services.exporter.build(manifest, services.checkpoint, log, { output: 'buku.epub' });
+```
+
+Import factory dari `src/app/composition.ts` saat mengembangkan modul. `source` mengikuti kontrak di `modules/sources/ports.ts`. `repository`, `assets` dan `output` mengikuti port di modul masing-masing. Adapter repository harus mengembalikan `null` untuk cache chapter hilang/rusak/berbeda snapshot; pemeriksaan identitas dan konten tersedia melalui `validateChapterRecord`, sedangkan adapter juga harus memvalidasi byte aset.
+
+`npm run build` membersihkan hasil kompilasi `dist` sebelum membangun ulang agar file modul lama tidak tertinggal. Nama command, jalur native host, format JSON cache dan ID tetap kompatibel; cache pengguna tidak dimigrasikan atau dibersihkan oleh build.
+
+### Tahap berikutnya: katalog PostgreSQL
+
+Refactor ini belum menambahkan database atau crawler seluruh situs. Parser saat ini masih mengekstrak metadata untuk kebutuhan EPUB; genre, deskripsi lengkap dan tanggal publikasi belum menjadi kontrak katalog.
+
+Urutan implementasi modul berikutnya:
+
+1. Tetapkan model katalog novel/chapter/genre serta provenance URL sumber. Bedakan tanggal terbit dari waktu pengambilan (`scrapedAt`); nilai yang tidak tersedia tetap `null`.
+2. Perluas parser dengan fixture halaman aktual untuk judul, judul alternatif, deskripsi, genre, author, status, cover, tanggal terbit/update dan metadata lain yang memang ditampilkan.
+3. Tambahkan repository katalog dan adapter PostgreSQL dengan migrasi, unique key sumber, upsert idempoten dan transaksi. Konfigurasi/pool/query database ditempatkan di satu adapter; query memakai parameter.
+4. Tambahkan service sinkronisasi yang memakai ulang browser/source, mengatur pagination katalog, checkpoint, retry dan resume banyak seri. Simpan metadata/konten melalui repository katalog tanpa mewajibkan EPUB.
+5. Uji sinkronisasi berulang, perubahan metadata, tanggal hilang, transaksi gagal dan pemulihan job sebelum crawl penuh.
+
+`JobRepository` saat ini menyimpan snapshot operasional EPUB. Katalog PostgreSQL memerlukan kontrak tersendiri untuk relasi novel/genre/chapter, pencarian dan pembaruan lintas snapshot.
+
+Dasar pemisahan service dan adapter mengikuti [Ports and Adapters oleh Alistair Cockburn](https://alistair.cockburn.us/hexagonal-architecture). Rencana adapter database mengikuti dokumentasi resmi node-postgres tentang [struktur modul database](https://node-postgres.com/guides/project-structure) dan [parameterized queries](https://node-postgres.com/features/queries).
+
 ## Pengembangan dan bukti pengujian
 
 ```sh
@@ -181,8 +241,9 @@ EPUBCHECK_JAR=/path/epubcheck.jar npm run test:epubcheck
 
 Bukti terakhir yang sudah dijalankan pada macOS, Node 24:
 
-- **48/48 tes lulus**, check/build/format lulus.
+- **51/51 tes lulus**, check/build/format lulus.
 - Tes scan berurutan, satu kunjungan per chapter, cache/resume dan pemulihan evidence lulus.
+- Batas modul/circular imports serta collection, resume dan ekspor melalui repository memory diuji; collection dapat berjalan tanpa publikasi EPUB.
 - Native Messaging nyata dengan peer sintetis, HTTP/Retry-After, binding tab, challenge manual sintetis dan SIGINT diuji.
 - EPUB sintetis 1.200 chapter dengan cover/ilustrasi lolos EPUBCheck 5.4.0 tanpa error/warning.
 - Native Messaging dan discovery live 838 entri pada satu snapshot sudah berhasil. Jumlah tersebut bukan konstanta program atau bukti seluruh isi sudah valid.

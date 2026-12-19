@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
-import { waitForPage } from '../src/browser.js';
+import { waitForPage } from '../src/modules/browser/verification.js';
 const root = await mkdtemp(join(tmpdir(), 'sakura-browser-fixture-'));
 const context = await chromium.launchPersistentContext(root, {
   channel: 'chrome',

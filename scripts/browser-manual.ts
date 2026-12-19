@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { sourceUrl } from '../src/util.js';
+import { sourceUrl } from '../src/modules/sources/sakuranovel/url.js';
 
 // Open the user's normal browser for manual access only. No automation connection,
 // profile copying, fingerprint changes, cookie export, or automatic collection.

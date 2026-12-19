@@ -2,9 +2,11 @@ import test from 'node:test';
 import a from 'node:assert/strict';
 import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
-import { Checkpoint, prepare, collect, cachedChapters, status } from '../src/pipeline.js';
-import { retry, httpError, readJson, atomicJson } from '../src/util.js';
-import { AppError, type Manifest } from '../src/types.js';
+import { Checkpoint, prepare, collect, cachedChapters, status } from '../src/app/workflows.js';
+import { retry, httpError } from '../src/shared/runtime.js';
+import { readJson, atomicJson } from '../src/shared/filesystem.js';
+import { AppError } from '../src/shared/errors.js';
+import { type Manifest } from '../src/modules/novel/models.js';
 import { FakeSource, temp } from './helpers.js';
 const silent = () => {};
 test('AC09 retry exact backoff, Retry-After, no retry for denial', async () => {
@@ -108,7 +110,7 @@ test('AC14 duplicate narrative requires review; no output or silent dropping', a
 });
 
 test('post-collection review can resolve duplicate content and reuse all valid chapter caches', async (t) => {
-  const { reviewTemplate } = await import('../src/order.js');
+  const { reviewTemplate } = await import('../src/modules/novel/order.js');
   const root = await temp(t),
     s = new FakeSource(),
     cp = new Checkpoint(root);
@@ -130,7 +132,7 @@ test('post-collection review can resolve duplicate content and reuse all valid c
 });
 
 test('local file changes invalidate snapshot; no mixed version output', async (t) => {
-  const { LocalSource } = await import('../src/sources/local.js');
+  const { LocalSource } = await import('../src/modules/sources/local/source.js');
   const root = await temp(t);
   await writeFile(
     join(root, 'c.html'),

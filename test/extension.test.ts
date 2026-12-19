@@ -5,10 +5,10 @@ import { once } from 'node:events';
 import { writeFile, stat, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
-import { FrameDecoder, frame, MAX_FRAME } from '../src/extension-protocol.js';
-import { ExtensionTransport, bridgePath } from '../src/extension-transport.js';
-import { ExtensionBrowser } from '../src/extension-browser.js';
-import type { BrowserPolicy } from '../src/policy.js';
+import { FrameDecoder, frame, MAX_FRAME } from '../src/modules/browser/extension/protocol.js';
+import { ExtensionTransport, bridgePath } from '../src/modules/browser/extension/transport.js';
+import { ExtensionBrowser } from '../src/modules/browser/extension/extension.browser.js';
+import type { BrowserPolicy } from '../src/modules/browser/policy.js';
 import { temp } from './helpers.js';
 const silent = () => {};
 test('native framing handles split UTF-8, multiple frames, malformed sizes and JSON', () => {

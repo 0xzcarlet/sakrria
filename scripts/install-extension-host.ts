@@ -3,9 +3,9 @@ import { join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { defaultHome } from '../src/config.js';
-import { readJson, exists, atomicJson } from '../src/util.js';
-import { acquireLock } from '../src/lock.js';
+import { defaultHome } from '../src/app/config.js';
+import { readJson, exists, atomicJson } from '../src/shared/filesystem.js';
+import { acquireLock } from '../src/modules/storage/filesystem/process-lock.js';
 const project = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const home = resolve(process.argv[2] ?? defaultHome());
 if (!['darwin', 'linux'].includes(process.platform))

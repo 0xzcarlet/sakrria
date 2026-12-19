@@ -2,7 +2,7 @@ import test from 'node:test';
 import a from 'node:assert/strict';
 import { writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { acquireLock } from '../src/lock.js';
+import { acquireLock } from '../src/modules/storage/filesystem/process-lock.js';
 import { temp } from './helpers.js';
 test('one owner, unknown lock protected, proven-dead owner recovered, owned release', async (t) => {
   const root = await temp(t),

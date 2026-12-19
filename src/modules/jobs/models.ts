@@ -1,0 +1,13 @@
+export type State =
+  | 'PREFLIGHT'
+  | 'DISCOVERING'
+  | 'AUDITING'
+  | 'COLLECTING'
+  | 'VALIDATING'
+  | 'BUILDING'
+  | 'COMPLETE'
+  | 'NEEDS_REVIEW'
+  | 'WAITING_VERIFICATION'
+  | 'PAUSED'
+  | 'FAILED'
+  | 'BLOCKED';

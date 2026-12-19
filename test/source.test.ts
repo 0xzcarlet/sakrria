@@ -3,12 +3,14 @@ import a from 'node:assert/strict';
 import { writeFile, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { LocalSource } from '../src/sources/local.js';
-import { parseSeries, parseChapter } from '../src/sources/sakuranovel.js';
-import { Assets, assetBytes } from '../src/assets.js';
-import { sanitize, validateContent } from '../src/content.js';
-import { browserPolicy } from '../src/policy.js';
-import { sourceUrl, canonical, atomicJson } from '../src/util.js';
+import { LocalSource } from '../src/modules/sources/local/source.js';
+import { parseSeries, parseChapter } from '../src/modules/sources/sakuranovel/parser.js';
+import { Assets, assetBytes } from '../src/modules/content/filesystem-assets.js';
+import { sanitize, validateContent } from '../src/modules/content/sanitizer.js';
+import { browserPolicy } from '../src/modules/browser/policy.js';
+import { sourceUrl } from '../src/modules/sources/sakuranovel/url.js';
+import { canonical } from '../src/shared/urls.js';
+import { atomicJson } from '../src/shared/filesystem.js';
 import { temp, book } from './helpers.js';
 const url = 'https://sakuranovel.id/series/synthetic/';
 const series = (entries: string) =>
@@ -149,13 +151,13 @@ test('AC20 local source never fetches remote, confines symlinks and supports XHT
 });
 
 test('AC03/06 complete discovery deduplicates canonical URL and records duplicates; repeated pages fail', async () => {
-  const { SakuraSource } = await import('../src/sources/sakuranovel.js');
+  const { SakuraSource } = await import('../src/modules/sources/sakuranovel/source.js');
   const duplicate = series(
     '<a href="/c0/">Chapter 0</a><a href="/c0/#x">Chapter 0</a><a href="/c1/">Chapter 1</a>',
   );
   const browser = {
     navigate: async () => duplicate,
-  } as unknown as import('../src/browser.js').VisibleBrowser;
+  } as unknown as import('../src/modules/browser/playwright.browser.js').VisibleBrowser;
   const s = new SakuraSource(url, browser);
   const m = await s.discover();
   a.equal(m.chapters.length, 2);
@@ -165,7 +167,7 @@ test('AC03/06 complete discovery deduplicates canonical URL and records duplicat
     `<div class="series-pagination"><a rel="next" href="${url}">Next</a></div>`;
   const loop = new SakuraSource(url, {
     navigate: async () => repeated,
-  } as unknown as import('../src/browser.js').VisibleBrowser);
+  } as unknown as import('../src/modules/browser/playwright.browser.js').VisibleBrowser);
   await a.rejects(loop.discover(), /Pagination berulang/);
 });
 
