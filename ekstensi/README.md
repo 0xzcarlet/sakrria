@@ -60,7 +60,7 @@ Permission tetap: Native Messaging, scripting, activeTab, observasi webRequest d
 
 Versi 0.2.0 mengamati status HTTP dan `Retry-After` dokumen pada tab terhubung. Header lain tidak diteruskan ke CLI. Reload untuk retry hanya diminta CLI pada HTTP sementara sesuai budget; challenge menunggu tindakan manual tanpa reload otomatis.
 
-Untuk ilustrasi CDN lain, tambahkan `--asset-host cdn.example.com` pada command CLI. Di popup, buka **Izin ilustrasi tambahan**, isi hostname yang sama, lalu berikan izin browser. Host tambahan bersifat opsional dan spesifik. Aset dari origin tab SakuraNovel diambil melalui isolated content script dengan credentials same-origin, sehingga sesi browser dipakai secara normal tanpa membaca atau mengekspor cookies. CDN lintas origin tetap memakai credentials omit. Semua aset memakai tanpa redirect, batas ukuran dan pemeriksaan MIME. Versi 0.3.0 memerlukan reload ekstensi setelah update.
+Untuk ilustrasi CDN lain, tambahkan `--asset-host cdn.example.com` pada command CLI. Di popup, buka **Izin ilustrasi tambahan**, isi hostname yang sama, lalu berikan izin browser. Host tambahan bersifat opsional dan spesifik. Aset dari origin tab SakuraNovel diambil melalui isolated content script dengan credentials same-origin, sehingga sesi browser dipakai secara normal tanpa membaca atau mengekspor cookies. CDN lintas origin tetap memakai credentials omit. Semua aset memakai tanpa redirect, batas ukuran dan pemeriksaan MIME. Versi 0.3.1 memerlukan reload ekstensi setelah update. Antrean assign/release/cancel/reset sekarang terpisah per worker, sehingga tab lambat tidak menahan kontrol worker lain.
 
 ## Worker katalog
 

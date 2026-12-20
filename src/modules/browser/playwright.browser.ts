@@ -77,7 +77,7 @@ export class VisibleBrowser implements BrowserSession {
   }
   private async pace() {
     await sleep(
-      Math.max(0, Math.max(3000, this.delay, this.policy.minDelayMs) - (Date.now() - this.last)),
+      Math.max(0, Math.max(this.delay, this.policy.minDelayMs) - (Date.now() - this.last)),
       this.signal,
     );
     this.last = Date.now();

@@ -32,9 +32,10 @@ export interface CatalogRunOptions extends BrowserOptions, SyncOptions {
   maxConcurrentRequests: number;
   limitNovels?: number;
   newRun?: boolean;
+  resume?: boolean;
 }
 export async function executeCatalogRun(input: {
-  kind: 'crawl' | 'sync' | 'import';
+  kind: 'crawl' | 'sync' | 'import' | 'empty';
   url: string;
   home: string;
   storage: string;
@@ -44,8 +45,9 @@ export async function executeCatalogRun(input: {
   log: Log;
   savedBrowser?: BrowserSession;
 }) {
-  const { kind, url, home, storage, pool, options, signal, log } = input;
-  const assetConfig = assetStorageConfig();
+  const { kind, home, storage, pool, options, signal, log } = input;
+  let url = input.url;
+  const assetConfig = kind === 'empty' ? undefined : assetStorageConfig();
   const queue = new PostgresCrawlQueue(pool);
   await queue.ensureSource(SAKURA_CATALOG_SOURCE);
   const settings = {
@@ -57,13 +59,27 @@ export async function executeCatalogRun(input: {
     chapterUrls: options.chapterUrls ? [...options.chapterUrls].sort() : null,
     storage,
   };
-  const run = await queue.start(SAKURA_CATALOG_SOURCE.id, url, settings, options.newRun);
-  const publisher = assetConfig.mode === 'r2' ? new R2Publisher(assetConfig) : undefined;
+  const previous = options.resume
+    ? await queue.resumePrevious(SAKURA_CATALOG_SOURCE.id, kind, storage)
+    : undefined;
+  if (previous) {
+    url = previous.url;
+    options.refresh = !!previous.settings.refresh;
+    options.metadataOnly = !!previous.settings.metadataOnly;
+    options.limitNovels = (previous.settings.limitNovels as number | undefined) ?? undefined;
+    options.limitChapters = (previous.settings.limitChapters as number | undefined) ?? undefined;
+    log(
+      `[RESUME] sesi ${previous.run.id} | antrean dan opsi sebelumnya dipakai; job selesai dilewati`,
+    );
+  }
+  const run =
+    previous?.run ?? (await queue.start(SAKURA_CATALOG_SOURCE.id, url, settings, options.newRun));
+  const publisher = assetConfig?.mode === 'r2' ? new R2Publisher(assetConfig) : undefined;
   log(
     `[RUN] ${run.id} | workers ${options.workers} | ${run.discoveryComplete ? 'resume' : 'discovery'} | concurrent requests ${options.maxConcurrentRequests} | delay ${options.delayMs}ms/worker`,
   );
   const limiter = new SourceLimiter(
-    Math.max(3000, options.delayMs),
+    Math.max(0, options.delayMs),
     options.maxConcurrentRequests,
     Math.max(run.nextRequestAt, Date.now()),
     (next) => queue.reserve(run, next),
@@ -99,6 +115,13 @@ export async function executeCatalogRun(input: {
       await connect();
       if (extension) await extension.init(options.workers, options.maxWorkers, capable);
     })());
+  const previousTitle = process.title;
+  let emptyRemaining = 0;
+  const setTitle = (title: string) => {
+    const clean = title.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ');
+    process.title = clean;
+    if (process.stdout.isTTY) process.stdout.write(`\x1b]0;${clean}\x07`);
+  };
   const coordinator = new CatalogWorkerPool({
     queue,
     log,
@@ -112,6 +135,12 @@ export async function executeCatalogRun(input: {
       await atomicJson(join(storage, 'crawl-report.json'), status);
     },
     discover: async () => {
+      if (kind === 'empty') {
+        const series = await new PostgresCatalogRepository(pool).missingSeries(
+          SAKURA_CATALOG_SOURCE.id,
+        );
+        return series.map((item) => item.url);
+      }
       if (kind !== 'crawl') return [url];
       await connect();
       const browser = extension?.discovery() ?? legacy!;
@@ -148,7 +177,7 @@ export async function executeCatalogRun(input: {
       return [...titles];
     },
     worker: async (workerId, workerSignal) => {
-      await initialize();
+      if (kind !== 'empty') await initialize();
       let scope: WorkerScope | undefined,
         currentLease: JobLease | undefined,
         attempt: AbortController | undefined;
@@ -157,6 +186,7 @@ export async function executeCatalogRun(input: {
       return {
         sync: async (lease, opts) => {
           if (workerSignal.aborted) throw new AppError('Worker dibatalkan.', 130);
+          if (kind === 'empty') await initialize();
           currentLease = lease;
           scope = { workerId, jobId: lease.jobId, leaseVersion: lease.version };
           attempt = new AbortController();
@@ -176,13 +206,26 @@ export async function executeCatalogRun(input: {
           const assets = publisher
             ? new R2Assets(localAssets, publisher, attempt.signal)
             : localAssets;
-          const service = new CatalogSyncService(
-            new PostgresCatalogRepository(pool, lease),
-            source,
-            assets,
-            (message) => log(`[${workerId}] ${message}`),
+          const repository = new PostgresCatalogRepository(pool, lease);
+          const service = new CatalogSyncService(repository, source, assets, (message) =>
+            log(`[${workerId}] ${message}`),
           );
           try {
+            if (kind === 'empty') {
+              const inventory = await repository.missingChapters(lease.url);
+              let lastSaved = 0;
+              return await service.syncMissing(inventory, {
+                ...opts,
+                signal: attempt.signal,
+                onProgress: async (progress) => {
+                  emptyRemaining -= progress.saved - lastSaved;
+                  lastSaved = progress.saved;
+                  setTitle(`Sync ${inventory.title} | sisa ${emptyRemaining} chapter`);
+                  log(`[TOTAL] sisa ${emptyRemaining} chapter kosong`);
+                  await opts.onProgress?.(progress);
+                },
+              });
+            }
             return await service.sync(lease.url, { ...opts, signal: attempt.signal });
           } finally {
             await extension?.release(workerId);
@@ -202,8 +245,17 @@ export async function executeCatalogRun(input: {
     },
   });
   try {
+    if (kind === 'empty') {
+      const series = await new PostgresCatalogRepository(pool).missingSeries(
+        SAKURA_CATALOG_SOURCE.id,
+      );
+      emptyRemaining = series.reduce((sum, item) => sum + item.pending, 0);
+      setTitle(`Sync chapter kosong | sisa ${emptyRemaining}`);
+      log(`[EMPTY] ${series.length} judul | sisa ${emptyRemaining} chapter kosong`);
+    }
     return await coordinator.run(run, options.workers, { ...options, signal });
   } finally {
+    if (kind === 'empty') setTitle(previousTitle);
     limiter.close();
     publisher?.close();
     await extension?.close().catch(() => {});

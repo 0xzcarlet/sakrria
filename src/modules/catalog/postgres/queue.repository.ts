@@ -24,6 +24,87 @@ export class PostgresCrawlQueue implements CrawlQueue {
       );
     });
   }
+  async cleanSession(sourceId: string): Promise<{ runId: string; cancelledJobs: number } | null> {
+    return transaction(this.pool, async (client) => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1),3)', [sourceId]);
+      const run = (
+        await client.query(
+          "SELECT id,leased_until>clock_timestamp() AS alive FROM crawl_runs WHERE source_id=$1 AND state IN('discovering','running','paused') FOR UPDATE",
+          [sourceId],
+        )
+      ).rows[0];
+      if (!run) return null;
+      assert(
+        !run.alive,
+        'Coordinator masih aktif. Hentikan proses dengan Ctrl+C, lalu ulangi clean-session. Jika proses crash, tunggu lease kedaluwarsa (maksimal 120 detik).',
+        2,
+      );
+      const jobs = await client.query(
+        "UPDATE crawl_jobs SET state='cancelled',lease_version=lease_version+1,leased_until=NULL,worker_id=NULL,finished_at=clock_timestamp() WHERE run_id=$1 AND state IN('queued','running','waiting_verification','retry_wait')",
+        [run.id],
+      );
+      await client.query(
+        "UPDATE crawl_runs SET state='cancelled',coordinator_id=NULL,leased_until=NULL,finished_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1",
+        [run.id],
+      );
+      return { runId: run.id, cancelledJobs: jobs.rowCount ?? 0 };
+    });
+  }
+  async resumePrevious(sourceId: string, mode: string, storage: string) {
+    return transaction(this.pool, async (c) => {
+      await c.query('SELECT pg_advisory_xact_lock(hashtext($1),3)', [sourceId]);
+      const active = (
+        await c.query(
+          "SELECT * FROM crawl_runs WHERE source_id=$1 AND state IN('discovering','running','paused') FOR UPDATE",
+          [sourceId],
+        )
+      ).rows[0];
+      const old =
+        active ??
+        (
+          await c.query(
+            "SELECT * FROM crawl_runs WHERE source_id=$1 AND options->>'mode'=$2 AND state IN('partial','with_errors') ORDER BY started_at DESC LIMIT 1 FOR UPDATE",
+            [sourceId, mode],
+          )
+        ).rows[0];
+      assert(old, 'Tidak ada sesi yang bisa dilanjutkan untuk command ini.', 2);
+      assert(
+        old.options.mode === mode,
+        'Sesi aktif memakai command lain. Lanjutkan command sesi tersebut.',
+        2,
+      );
+      assert(
+        old.options.storage === storage,
+        'Gunakan --storage-dir yang sama dengan sesi sebelumnya.',
+        2,
+      );
+      assert(
+        !old.leased_until || new Date(old.leased_until).getTime() <= Date.now(),
+        'Coordinator masih aktif. Hentikan proses lama atau tunggu lease kedaluwarsa.',
+        2,
+      );
+      const coordinatorId = randomUUID();
+      await c.query(
+        "UPDATE crawl_jobs SET state='queued',worker_id=NULL,lease_version=lease_version+1,leased_until=NULL,available_at=clock_timestamp(),failure_count=0,finished_at=NULL WHERE run_id=$1 AND state IN('running','waiting_verification','retry_wait','failed','partial')",
+        [old.id],
+      );
+      await c.query(
+        "UPDATE crawl_runs SET coordinator_id=$2,leased_until=clock_timestamp()+$3*interval '1 second',state=CASE WHEN discovery_complete THEN 'running' ELSE 'discovering' END,finished_at=NULL,last_error=NULL,updated_at=clock_timestamp() WHERE id=$1",
+        [old.id, coordinatorId, LEASE_SECONDS],
+      );
+      return {
+        run: {
+          id: old.id,
+          coordinatorId,
+          sourceId,
+          discoveryComplete: old.discovery_complete,
+          nextRequestAt: old.next_request_at ? new Date(old.next_request_at).getTime() : 0,
+        },
+        url: old.start_url as string,
+        settings: old.options as Record<string, unknown>,
+      };
+    });
+  }
   async start(
     sourceId: string,
     startUrl: string,
@@ -56,7 +137,7 @@ export class PostgresCrawlQueue implements CrawlQueue {
       } else if (old) {
         assert(
           old.start_url === startUrl && old.matches,
-          'Opsi berbeda dari run belum selesai. Gunakan opsi semula atau --new-run.',
+          'Opsi berbeda dari run belum selesai. Gunakan opsi semula, --new-run, atau jalankan npm run catalog:clean-session.',
           2,
         );
         await c.query(

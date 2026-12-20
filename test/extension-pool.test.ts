@@ -132,6 +132,12 @@ test('extension routes concurrent tabs independently and navigates owned blank t
     sequence = 1;
   const pages = new Map([[1, 'https://sakuranovel.id/series/original/']]);
   const waiting = new Map<number, (value: any) => void>();
+  let releaseSnapshot: (() => void) | undefined;
+  let snapshotStarted: (() => void) | undefined;
+  let holdSnapshot = false;
+  let parallelNavigations = 0;
+  const navigationReplies: Array<() => void> = [];
+
   const listeners = { addListener: () => {}, removeListener: () => {} };
   const port = {
     onMessage: {
@@ -181,9 +187,25 @@ test('extension routes concurrent tabs independently and navigates owned blank t
       onRemoved: listeners,
     },
     scripting: {
-      executeScript: async (o: any) => [
-        { result: { url: pages.get(o.target.tabId), html: `<main>Tab ${o.target.tabId}</main>` } },
-      ],
+      executeScript: async (o: any) => {
+        if (holdSnapshot && o.target.tabId === 1) {
+          snapshotStarted?.();
+          await new Promise<void>((resolve) => {
+            releaseSnapshot = resolve;
+          });
+        } else if (parallelNavigations < 3) {
+          parallelNavigations++;
+          await new Promise<void>((resolve) => {
+            navigationReplies.push(resolve);
+            if (parallelNavigations === 3) navigationReplies.splice(0).forEach((reply) => reply());
+          });
+        }
+        return [
+          {
+            result: { url: pages.get(o.target.tabId), html: `<main>Tab ${o.target.tabId}</main>` },
+          },
+        ];
+      },
     },
   };
   t.after(() => {
@@ -205,8 +227,8 @@ test('extension routes concurrent tabs independently and navigates owned blank t
       });
       nativeHandler({ id: n, ...message });
     });
-  a.equal((await request({ method: 'workers:init', params: { count: 2, limit: 8 } })).ok, true);
-  for (const n of [1, 2])
+  a.equal((await request({ method: 'workers:init', params: { count: 3, limit: 8 } })).ok, true);
+  for (const n of [1, 2, 3])
     a.equal(
       (
         await request({
@@ -217,7 +239,7 @@ test('extension routes concurrent tabs independently and navigates owned blank t
       true,
     );
   const responses = await Promise.all(
-    [1, 2].map((n) =>
+    [1, 2, 3].map((n) =>
       request({
         method: 'navigate',
         workerId: `worker-${n}`,
@@ -233,6 +255,30 @@ test('extension routes concurrent tabs independently and navigates owned blank t
     a.equal(response.workerId, `worker-${i + 1}`);
     a.match(response.result.html, new RegExp(`Tab ${i + 1}`));
   }
+  a.equal(parallelNavigations, 3, 'All three workers must navigate before any response finishes');
+  // A slow snapshot keeps worker-1's release waiting. Worker-2 must still be
+  // assigned its next novel without waiting for that release to complete.
+  holdSnapshot = true;
+  const entered = new Promise<void>((resolve) => {
+    snapshotStarted = resolve;
+  });
+  const slowSnapshot = request({
+    method: 'snapshot',
+    workerId: 'worker-1',
+    jobId: 'job-1',
+    leaseVersion: '1',
+  });
+  await entered;
+  const releasing = request({ method: 'worker:release', params: { workerId: 'worker-1' } });
+  const assigned = await request({
+    method: 'worker:assign',
+    params: { workerId: 'worker-2', jobId: 'job-2', leaseVersion: '2' },
+  });
+  a.equal(assigned.ok, true, 'Worker-2 assignment must not wait for worker-1');
+  holdSnapshot = false;
+  releaseSnapshot!();
+  await slowSnapshot;
+  a.equal((await releasing).ok, true);
   const stale = await request({
     method: 'snapshot',
     workerId: 'worker-2',

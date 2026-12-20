@@ -267,7 +267,20 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         slot.queue = slot.queue.then(() => execute(m, current, slot)).catch(() => {});
       } else {
         const control = /^(?:workers:|worker:)/.test(m?.method ?? '');
-        if (control)
+        if (/^worker:/.test(m?.method ?? '')) {
+          let target;
+          try {
+            target = tabs.slot(m.params?.workerId);
+          } catch {
+            void execute(m, current, tabs.slots.get('legacy'));
+            return;
+          }
+          // A release/cancel can wait for its tab's in-flight request. Keep that
+          // wait on this worker so assignments for other workers can proceed.
+          target.controlQueue = target.controlQueue
+            .then(() => execute(m, current, tabs.slots.get('legacy')))
+            .catch(() => {});
+        } else if (control)
           queue = queue.then(() => execute(m, current, tabs.slots.get('legacy'))).catch(() => {});
         else {
           const slot = tabs.slots.get('legacy');

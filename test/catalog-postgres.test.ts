@@ -64,6 +64,18 @@ test(
         )
       ).rows[0];
     a.deepEqual(await stats(), { novels: 1, chapters: 46, complete: 1, genres: 5, tags: 17 });
+    const missingSeries = await repo.missingSeries('sakuranovel');
+    a.equal(missingSeries.length, 1);
+    a.equal(missingSeries[0]!.url, url);
+    a.equal(missingSeries[0]!.pending, 45);
+    a.deepEqual(await repo.missingSeries('other-source'), []);
+    const missing = await repo.missingChapters(url);
+    a.equal(missing.novelId, snapshot.novel.id);
+    a.equal(missing.title, snapshot.novel.title);
+    a.equal(missing.chapters.length, 45);
+    a.ok(missing.chapters.every((c) => c.id !== chapterRef.id));
+    a.ok(missing.chapters.every((c) => c.url && c.rawLabel && c.rawIndex >= 0));
+
     const novel = (
       await pool.query(
         'SELECT author_name,publication_year,declared_chapter_count,declared_chapter_count_raw,cover_asset_id FROM novels',
@@ -305,6 +317,17 @@ test(
       a.deepEqual(visited, [url]);
       a.match(log, /\[DONE\]/);
       a.deepEqual(await stats(), { novels: 1, chapters: 46, complete: 1, genres: 5, tags: 17 });
+      const missingSeries = await repo.missingSeries('sakuranovel');
+      a.equal(missingSeries.length, 1);
+      a.equal(missingSeries[0]!.url, url);
+      a.equal(missingSeries[0]!.pending, 45);
+      a.deepEqual(await repo.missingSeries('other-source'), []);
+      const missing = await repo.missingChapters(url);
+      a.equal(missing.novelId, snapshot.novel.id);
+      a.equal(missing.title, snapshot.novel.title);
+      a.equal(missing.chapters.length, 45);
+      a.ok(missing.chapters.every((c) => c.id !== chapterRef.id));
+      a.ok(missing.chapters.every((c) => c.url && c.rawLabel && c.rawIndex >= 0));
     } finally {
       clearTimeout(timeout);
       peer?.destroy();

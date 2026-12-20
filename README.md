@@ -221,6 +221,26 @@ Saat `[CONNECT]`, buka popup Sakura EPUB di Chrome lalu **Hubungkan tab ini**, s
 
 Discovery menyimpan metadata novel, genre/tag dan seluruh inventory terlebih dahulu, kemudian mengambil isi dalam urutan kandidat baca sumber. ID berasal dari URL canonical, sehingga perbedaan nama novel pada judul chapter tidak memindahkan kepemilikan seri. Bila urutan belum terbukti, `order_status=needs_review` dan `sequence_index=NULL`; konten boleh dikoleksi, tetapi database tidak mengklaim urutan verified. Hanya cover dari halaman judul novel yang diunduh sebagai WebP. Gambar/picture di dalam chapter dibuang sebelum pemrosesan URL, tanpa mengambil data dari CDN gambar tersebut.
 
+Untuk mengisi semua chapter kosong yang URL-nya sudah tersimpan di database:
+
+```sh
+npm run build
+npm run catalog:sync-empty
+```
+
+Command ini membaca chapter pending/konten kosong langsung dari PostgreSQL dan membuka URL chapter melalui extension, tanpa discovery seri atau mengambil ulang metadata/cover. Default 3 worker menjalankan hingga 3 request bersamaan, satu novel per worker; chapter dalam satu novel dibaca berurutan. Untuk `catalog:sync-empty`, default jeda adalah 0 ms: setelah chapter tersimpan dan progres dicatat, worker langsung melanjutkan request berikutnya. `--delay-ms` hanya dipakai jika ingin menambah jeda; backoff/retry error dan cooldown HTTP tetap berlaku. Pastikan extension terbaru terhubung, `CATALOG_MAX_WORKERS>=3`, `PGPOOL_MAX>=5`, dan `CATALOG_MAX_CONCURRENT_REQUESTS>=3` (atau biarkan tidak diisi agar mengikuti workers). Batas konfigurasi tetap dihormati.
+
+Log menampilkan judul novel, chapter/URL yang sedang disync, jumlah berhasil, sisa per judul, dan total chapter kosong. Log `[REQUEST START]` menunjukkan worker yang benar-benar mengirim request dan jumlah request aktif, misalnya `aktif 3/3`; `[REQUEST END]` menunjukkan durasinya. Setiap worker memiliki antrean kontrol tab sendiri, sehingga release/reset satu worker tidak menahan assignment worker lain. Judul terminal interaktif ikut menampilkan novel aktif dan total sisa. Progres juga tersedia lewat `catalog:status`. Ctrl+C menyimpan chapter yang sudah berhasil; jalankan command yang sama untuk resume. Run berikutnya hanya memilih konten yang masih kosong. Jika ada run lain belum selesai dengan opsi berbeda, selesaikan/resume run itu atau gunakan `--new-run` untuk mengganti antreannya. Chapter yang gagal dicatat sebagai error; novel lain tetap diproses. Gunakan `--limit-chapters 2` untuk membatasi pengambilan per novel, atau `--workers 1` untuk satu worker.
+
+Jika muncul error opsi berbeda dari run belum selesai, bersihkan sesi antreannya:
+
+```sh
+npm run catalog:clean-session
+npm run catalog:sync-empty
+```
+
+`catalog:clean-session` membatalkan sesi SakuraNovel yang paused atau lease-nya sudah kedaluwarsa beserta job yang belum selesai. Data novel, chapter, cover, dan riwayat run tetap tersimpan. Command aman diulang ketika tidak ada sesi. Jika coordinator masih aktif, hentikan prosesnya dengan Ctrl+C dahulu; setelah crash, tunggu lease kedaluwarsa (maksimal 120 detik).
+
 Untuk percobaan singkat, tambahkan `--limit-chapters 2`. Untuk metadata saja, gunakan `--metadata-only`; cover tetap diunduh. Ctrl+C menyisakan chapter complete. Jalankan command yang sama untuk resume; tambahkan `--refresh` untuk sengaja mengambil ulang konten. Metadata diperbarui setiap discovery, dan konten terbaru menggantikan versi lama hanya setelah validasi berhasil. Resume tidak memeriksa atau mengunduh ulang ilustrasi chapter lama. Pada catalog:sync, kegagalan menghentikan job dengan exit nonzero; konten lama tidak dihapus. Penanganan batch catalog:crawl dijelaskan di bawah.
 
 ### Jelajahi banyak novel
@@ -276,7 +296,7 @@ npm run catalog:status
 npm run catalog:status -- --run <run-id>
 ```
 
-**Request antar worker berjalan bersamaan.** Dengan `--workers 5`, default-nya lima request dapat aktif sekaligus. Jeda minimal **3 detik dihitung per worker** untuk navigasi, cover dan retry; `--delay-ms` dapat memperlambatnya. Satu worker tidak menunggu jeda worker lain. `CATALOG_MAX_CONCURRENT_REQUESTS` membatasi jumlah request aktif (default mengikuti `--workers`, maksimum efektif jumlah worker); misalnya nilai 2 dengan 5 worker membatasi request aktif menjadi dua. Slot dilepas setelah respons selesai/error, bukan ketika request baru dikirim. Chapter dalam satu novel tetap berurutan. Potensi kenaikan throughput bergantung pada waktu respons halaman dan pekerjaan database. Jika satu tab menampilkan challenge, seluruh request baru menunggu; snapshot DOM dan heartbeat tetap berjalan. Popup menampilkan status worker dan tombol menuju tab untuk verifikasi manual. Retry HTTP sementara memakai cooldown bersama; penolakan eksplisit, retry HTTP habis, database/bridge putus menghentikan dan mem-pause run.
+**Request antar worker berjalan bersamaan.** Dengan `--workers 5`, default-nya lima request dapat aktif sekaligus. `catalog:crawl` memakai default jeda **10 ms per worker**, sedangkan `catalog:sync-empty` memakai 0 ms; `--delay-ms` dapat memperlambatnya. Satu worker tidak menunggu jeda worker lain. `CATALOG_MAX_CONCURRENT_REQUESTS` membatasi jumlah request aktif (default mengikuti `--workers`, maksimum efektif jumlah worker); misalnya nilai 2 dengan 5 worker membatasi request aktif menjadi dua. Slot dilepas setelah respons selesai/error, bukan ketika request baru dikirim. Chapter dalam satu novel tetap berurutan. Potensi kenaikan throughput bergantung pada waktu respons halaman dan pekerjaan database. Jika satu tab menampilkan challenge, seluruh request baru menunggu; snapshot DOM dan heartbeat tetap berjalan. Popup menampilkan status worker dan tombol menuju tab untuk verifikasi manual. Retry HTTP sementara memakai cooldown bersama; penolakan eksplisit, retry HTTP habis, database/bridge putus menghentikan dan mem-pause run.
 
 Heartbeat setiap 10 detik memperpanjang lease 120 detik. Setiap penulisan inventory, konten, error dan progres memeriksa coordinator/job/version dalam transaksi yang sama, sehingga respons worker lama tidak dapat menimpa data. Request bersifat at-least-once; penyimpanan idempotent. Tab worker yang ditutup diganti otomatis; maksimum tiga percobaan dengan jeda 30/120 detik. Kesalahan parser deterministik langsung gagal untuk novel itu dan lanjut novel berikutnya.
 
@@ -433,3 +453,13 @@ Bukti terakhir yang sudah dijalankan pada macOS, Node 24:
 - Native Messaging dan discovery live 838 entri pada satu snapshot sudah berhasil. Jumlah tersebut bukan konstanta program atau bukti seluruh isi sudah valid.
 
 EPUB full seri live belum dinyatakan selesai dan lolos checker. Reader desktop/Bigme fisik serta eksekusi aktual Windows/Linux belum disertifikasi di lingkungan ini. Native host Windows belum didukung. Untuk Bigme, pindahkan EPUB valid melalui USB lalu periksa TOC dan chapter awal/tengah/akhir.
+
+Untuk melanjutkan sesi crawl sebelumnya tanpa discovery ulang yang sudah selesai:
+
+```sh
+npm run catalog:crawl -- --resume --workers 3
+# atau untuk sesi chapter kosong:
+npm run catalog:sync-empty -- --resume --workers 3
+```
+
+`--resume` memakai ID run, URL awal, limit dan opsi scraping sesi sebelumnya. Job selesai dilewati; job terputus, partial dan gagal diantrekan ulang. Chapter complete tetap dilewati kecuali sesi aslinya memakai refresh. Delay dan jumlah worker mengikuti command saat ini. Sesi yang dibersihkan/cancelled tidak bisa di-resume. Tanpa flag, command yang sama otomatis melanjutkan run belum selesai jika opsi cocok.

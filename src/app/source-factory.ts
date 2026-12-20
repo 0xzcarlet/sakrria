@@ -39,6 +39,7 @@ export function createBrowserSession(
   signal: AbortSignal,
 ) {
   const access = browserPolicy(url, options.assetHost);
+  access.minDelayMs = Math.min(access.minDelayMs, options.delayMs);
   let previous = checkpoint.state;
   const Browser = options.browser === 'extension' ? ExtensionBrowser : VisibleBrowser;
   const browser = new Browser(

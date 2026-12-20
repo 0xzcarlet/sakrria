@@ -38,7 +38,9 @@
     "catalog:crawl": "node dist/cli.js catalog:crawl",
     "test:postgres": "npm run build && node scripts/test-postgres.mjs",
     "catalog:status": "node dist/cli.js catalog:status",
-    "catalog:upload-covers": "node dist/cli.js catalog:upload-covers"
+    "catalog:upload-covers": "node dist/cli.js catalog:upload-covers",
+    "catalog:sync-empty": "node dist/cli.js catalog:sync-empty",
+    "catalog:clean-session": "node dist/cli.js catalog:clean-session"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1194.0",

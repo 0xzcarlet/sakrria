@@ -35,6 +35,7 @@ export class WorkerTabs {
       created,
       initialized: !created,
       queue: Promise.resolve(),
+      controlQueue: Promise.resolve(),
       controller: new AbortController(),
       assignment: null,
       lastResponse: null,
@@ -146,7 +147,12 @@ export class WorkerTabs {
     return slot;
   }
   async shutdown() {
-    await Promise.allSettled([...new Set(this.slots.values())].map((slot) => this.cancel(slot.id)));
+    const slots = [...new Set(this.slots.values())];
+    // Stop navigations first, then drain each worker's controls before clearing
+    // the pool so a reconnect cannot inherit an old assignment/reset.
+    for (const slot of slots) slot.controller.abort();
+    await Promise.allSettled(slots.map((slot) => slot.controlQueue));
+    await Promise.allSettled(slots.map((slot) => this.cancel(slot.id)));
     this.slots.clear();
     await this.save();
   }

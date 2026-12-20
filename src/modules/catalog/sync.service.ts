@@ -6,7 +6,7 @@ import { audit, manifest, ordered } from '../novel/order.js';
 import { AppError } from '../../shared/errors.js';
 import type { Log } from '../../shared/logging.js';
 import type { CatalogRepository, CatalogSource, CatalogAssetStore } from './ports.js';
-import type { CatalogChapter, StoredContent } from './models.js';
+import type { CatalogChapter, StoredContent, MissingChapterInventory } from './models.js';
 import type { SyncResult } from './sync-state.js';
 import { validateSnapshot, validateStoredContent } from './validation.js';
 import { fatalCrawlError } from './errors.js';
@@ -182,6 +182,59 @@ export class CatalogSyncService {
       pending: pendingIds.size,
       remaining: work.size - result.saved,
       status: pendingIds.size || work.size > result.saved ? 'partial' : 'complete',
+    };
+  }
+  async syncMissing(
+    inventory: MissingChapterInventory,
+    options: SyncOptions = {},
+  ): Promise<SyncResult> {
+    const { novelId, title, chapters } = inventory;
+    let saved = 0;
+    const check = () => {
+      if (options.signal?.aborted) throw new AppError('Sync chapter kosong diinterupsi.', 130);
+    };
+    check();
+    this.log(`[TITLE] ${title} | sisa ${chapters.length} chapter kosong`);
+    for (const ref of chapters) {
+      check();
+      if (options.limitChapters !== undefined && saved >= options.limitChapters) break;
+      this.log(`[FETCH] ${title} | ${ref.rawLabel} | sisa ${chapters.length - saved} | ${ref.url}`);
+      try {
+        const content = await this.readChapter(ref);
+        check();
+        validateStoredContent(content);
+        await this.repository.saveContent(novelId, ref, content);
+      } catch (error) {
+        if (!options.signal?.aborted)
+          await this.repository
+            .recordFailure(
+              ref.id,
+              error instanceof AppError ? error.message : 'Pengambilan/validasi chapter gagal.',
+            )
+            .catch(() => {});
+        throw error;
+      }
+      saved++;
+      this.log(
+        `[SAVED] ${title} | ${ref.rawLabel} | ${saved}/${chapters.length} | sisa ${chapters.length - saved}`,
+      );
+      await options.onProgress?.({
+        saved,
+        skipped: 0,
+        pending: chapters.length - saved,
+        needed: chapters.length,
+      });
+    }
+    return {
+      status: saved === chapters.length ? 'complete' : 'partial',
+      discovered: chapters.length,
+      saved,
+      skipped: 0,
+      added: 0,
+      changed: 0,
+      removed: 0,
+      pending: chapters.length - saved,
+      remaining: chapters.length - saved,
     };
   }
   private async readChapter(ref: CatalogChapter): Promise<StoredContent> {

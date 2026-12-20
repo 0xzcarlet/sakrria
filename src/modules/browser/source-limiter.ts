@@ -23,6 +23,12 @@ export class SourceLimiter {
     );
     this.nextAt = initial;
   }
+  get activeRequests() {
+    return this.active;
+  }
+  get concurrentLimit() {
+    return this.maxConcurrent;
+  }
   close() {
     this.stopped = true;
   }

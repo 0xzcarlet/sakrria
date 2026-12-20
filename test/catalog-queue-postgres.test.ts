@@ -195,6 +195,46 @@ test(
     // A terminal run releases the per-source coordinator constraint.
     const next = await queue.start('sakuranovel', url, {});
     await queue.pause(next, 'test complete');
+    const beforeClean = (await pool.query('SELECT count(*)::int AS n FROM chapters')).rows[0].n;
+    const cleaned = await queue.cleanSession('sakuranovel');
+    a.equal(cleaned!.runId, next.id);
+    a.equal((await queue.status(next.id))!.state, 'cancelled');
+    a.equal((await pool.query('SELECT count(*)::int AS n FROM chapters')).rows[0].n, beforeClean);
+    a.equal(await queue.cleanSession('sakuranovel'), null);
+    const fresh = await queue.start('sakuranovel', url, { mode: 'empty' });
+    await queue.enqueue(fresh, [snapshot.novel.source_url]);
+    await queue.ready(fresh);
+    const freshLease = (await queue.claim(fresh, 'worker-clean'))!;
+    await a.rejects(queue.cleanSession('sakuranovel'), /Coordinator masih aktif/);
+    await pool.query(
+      "UPDATE crawl_runs SET leased_until=clock_timestamp()-interval '1 second' WHERE id=$1",
+      [fresh.id],
+    );
+    a.deepEqual(await queue.cleanSession('sakuranovel'), { runId: fresh.id, cancelledJobs: 1 });
+    a.equal((await queue.status(fresh.id))!.jobs.cancelled, 1);
+    await a.rejects(queue.progress(freshLease, {}), /Kepemilikan/);
+    const afterClean = await queue.start('sakuranovel', url, { mode: 'sync', different: true });
+    await queue.pause(afterClean, 'test complete');
+    await queue.cleanSession('sakuranovel');
+    const resumeSettings = { mode: 'crawl', storage: '/tmp/resume-fixture', limitChapters: 2 };
+    const savedRun = await queue.start('sakuranovel', url, resumeSettings);
+    await queue.enqueue(savedRun, urls.slice(0, 2));
+    await queue.ready(savedRun);
+    await queue.finish((await queue.claim(savedRun, 'worker-1'))!, result);
+    await queue.fail((await queue.claim(savedRun, 'worker-2'))!, 'Parser fixture', false);
+    await queue.complete(savedRun);
+    await a.rejects(queue.resumePrevious('sakuranovel', 'crawl', '/wrong-storage'), /storage-dir/);
+    const continued = await queue.resumePrevious('sakuranovel', 'crawl', '/tmp/resume-fixture');
+    a.equal(continued.run.id, savedRun.id);
+    a.equal(continued.run.discoveryComplete, true);
+    a.deepEqual(continued.settings, resumeSettings);
+    a.equal(continued.url, url);
+    a.deepEqual((await queue.status(savedRun.id))!.jobs, { done: 1, queued: 1 });
+    await a.rejects(
+      queue.resumePrevious('sakuranovel', 'crawl', '/tmp/resume-fixture'),
+      /masih aktif/,
+    );
+    await queue.pause(continued.run, 'test complete');
   },
 );
 
@@ -256,16 +296,15 @@ test(
         );
       });
     }
-    const exercise = async (workers: number) => {
+    const exercise = async (workers: number, empty = false) => {
       const child = spawn(
         process.execPath,
         [
           'dist/cli.js',
-          'catalog:crawl',
+          empty ? 'catalog:sync-empty' : 'catalog:crawl',
           '--workers',
           String(workers),
-          '--limit-novels',
-          '5',
+          ...(empty ? [] : ['--limit-novels', '5']),
           '--limit-chapters',
           '2',
           '--data-dir',
@@ -356,7 +395,7 @@ test(
             if (!batchReleased && m.method === 'navigate' && m.workerId) {
               firstRequests.push(reply);
               if (firstRequests.length === 1) batchTimer = setTimeout(releaseBatch, 2000);
-              if (firstRequests.length === 5) releaseBatch();
+              if (firstRequests.length === Math.min(workers, 5)) releaseBatch();
             } else reply();
           }
         });
@@ -371,11 +410,11 @@ test(
         a.equal(initialized, 1);
         a.equal(
           firstRequests.length,
-          5,
-          'Five requests must arrive before any response is released',
+          Math.min(workers, 5),
+          'All workers must send a request before any response is released',
         );
         a.match(output, /\[DONE\]/);
-        return { visited, assets };
+        return { visited, assets, output };
       } finally {
         clearTimeout(timer);
         clearTimeout(batchTimer);
@@ -417,6 +456,20 @@ test(
       (await pool.query("SELECT count(*)::int AS n FROM crawl_jobs WHERE state='unchanged'"))
         .rows[0].n,
       5,
+    );
+    // Repair persisted URLs directly: one empty chapter per title, complete siblings untouched.
+    await pool.query(`UPDATE chapters SET content_status='pending',content_html=NULL,
+      content_text=NULL,content_hash=NULL,content_scraped_at=NULL WHERE raw_index=0`);
+    const repaired = await exercise(3, true);
+    a.equal(repaired.visited.length, 5);
+    a.ok(repaired.visited.every((u) => chapters.has(u)));
+    a.equal(repaired.assets.length, 0);
+    a.match(repaired.output, /\[EMPTY\] 5 judul \| sisa 5 chapter kosong/);
+    a.match(repaired.output, /\[TOTAL\] sisa 0 chapter kosong/);
+    a.equal(
+      (await pool.query("SELECT count(*)::int AS n FROM chapters WHERE content_status='complete'"))
+        .rows[0].n,
+      10,
     );
   },
 );

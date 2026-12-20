@@ -90,3 +90,9 @@ export interface StoredContent {
   source_next_url: string | null;
   images: ChapterImage[];
 }
+
+export interface MissingChapterInventory {
+  novelId: string;
+  title: string;
+  chapters: CatalogChapter[];
+}

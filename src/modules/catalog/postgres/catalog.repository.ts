@@ -6,6 +6,7 @@ import type {
   StoredContent,
   StoredAsset,
   Taxonomy,
+  MissingChapterInventory,
 } from '../models.js';
 import { assert } from '../../../shared/errors.js';
 import type { CatalogSyncState } from '../sync-state.js';
@@ -98,6 +99,34 @@ export class PostgresCatalogRepository implements CatalogRepository {
       await guardJob(client, this.lease);
       assert(url === this.lease.url, 'Job tidak memiliki novel ini.', 3);
     } else await guardStandalone(client, sourceId);
+  }
+  async missingSeries(
+    sourceId: string,
+  ): Promise<{ url: string; title: string; pending: number }[]> {
+    const result = await this.pool.query(
+      `SELECT n.source_url AS url,n.title,count(*)::integer AS pending
+       FROM novels n JOIN chapters c ON c.novel_id=n.id
+       WHERE n.source_id=$1 AND (c.content_status<>'complete'
+         OR NULLIF(btrim(c.content_html),'') IS NULL OR NULLIF(btrim(c.content_text),'') IS NULL)
+       GROUP BY n.id ORDER BY n.title,n.id`,
+      [sourceId],
+    );
+    return result.rows;
+  }
+  async missingChapters(url: string): Promise<MissingChapterInventory> {
+    const novel = (await this.pool.query('SELECT id,title FROM novels WHERE source_url=$1', [url]))
+      .rows[0];
+    assert(novel, 'Novel belum terdaftar.', 3);
+    const chapters = await this.pool.query(
+      `SELECT id,source_url AS url,raw_label AS "rawLabel",raw_index AS "rawIndex",
+       number_candidates AS "numberCandidates",kind,sequence_index AS "sequenceIndex",
+       listed_published_date::text,listed_published_raw FROM chapters
+       WHERE novel_id=$1 AND (content_status<>'complete'
+         OR NULLIF(btrim(content_html),'') IS NULL OR NULLIF(btrim(content_text),'') IS NULL)
+       ORDER BY sequence_index NULLS LAST,raw_index,id`,
+      [novel.id],
+    );
+    return { novelId: novel.id, title: novel.title, chapters: chapters.rows };
   }
   async getSyncState(novelId: string): Promise<CatalogSyncState | null> {
     const client = await this.pool.connect();

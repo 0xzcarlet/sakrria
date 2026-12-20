@@ -26,13 +26,14 @@ interface CatalogOptions extends BrowserOptions {
   limitNovels?: number;
   workers?: number;
   newRun?: boolean;
+  resume?: boolean;
 }
 const positive = (v: string) => {
   if (!/^\d+$/.test(v) || !Number.isSafeInteger(Number(v)) || Number(v) < 1)
     throw new InvalidArgumentError('Harus bilangan bulat positif.');
   return Number(v);
 };
-function options(cmd: Command) {
+function options(cmd: Command, immediate = false, defaultDelay = immediate ? 0 : 3000) {
   return cmd
     .option('--data-dir <dir>', 'Direktori bridge Chrome', defaultHome())
     .option('--storage-dir <dir>', 'Override CATALOG_STORAGE_DIR untuk file WebP')
@@ -43,13 +44,15 @@ function options(cmd: Command) {
     )
     .option(
       '--delay-ms <n>',
-      'Jeda minimum 3000 ms per worker',
+      immediate ? 'Jeda opsional per worker dalam ms' : 'Jeda minimum 3000 ms per worker',
       (v: string) => {
-        const n = positive(v);
-        if (n < 3000) throw new InvalidArgumentError('Minimal 3000 ms.');
+        if (!/^\d+$/.test(v) || !Number.isSafeInteger(Number(v)))
+          throw new InvalidArgumentError('Harus bilangan bulat nonnegatif.');
+        const n = Number(v);
+        if (!immediate && n < 3000) throw new InvalidArgumentError('Minimal 3000 ms.');
         return n;
       },
-      3000,
+      defaultDelay,
     )
     .option(
       '--asset-host <hostname>',
@@ -59,6 +62,7 @@ function options(cmd: Command) {
     )
     .option('--refresh', 'Ambil ulang isi chapter yang sudah complete', false)
     .option('--metadata-only', 'Ambil metadata/inventory tanpa isi chapter', false)
+    .option('--resume', 'Lanjutkan sesi sebelumnya beserta opsi dan antreannya', false)
     .option('--new-run', 'Ganti run tidak aktif yang belum selesai', false)
     .option(
       '--limit-chapters <n>',
@@ -155,12 +159,46 @@ export function registerCatalogCommands(cli: Command) {
     cli
       .command('catalog:crawl [url]')
       .description('Jelajahi daftar novel dan sinkronkan setiap seri ke PostgreSQL.'),
+    true,
+    10,
   )
     .option('--workers <n>', 'Jumlah worker, maksimal CATALOG_MAX_WORKERS', positive, 1)
     .option('--limit-novels <n>', 'Batas seri untuk percobaan crawl', positive)
     .action((url: string | undefined, opts: CatalogOptions) =>
       execute('crawl', url ?? 'https://sakuranovel.id/daftar-novel/', [], opts),
     );
+  options(
+    cli
+      .command('catalog:sync-empty')
+      .description('Isi chapter kosong dari URL database melalui extension (default 3 worker).'),
+    true,
+  )
+    .option('--workers <n>', 'Jumlah worker extension, maksimal CATALOG_MAX_WORKERS', positive, 3)
+    .action((opts: CatalogOptions) => execute('empty', 'https://sakuranovel.id/', [], opts));
+  cli
+    .command('catalog:clean-session')
+    .description(
+      'Bersihkan sesi antrean SakuraNovel yang tidak aktif; chapter tersimpan tetap aman.',
+    )
+    .action(async () => {
+      let pool: Pool | undefined;
+      try {
+        loadConfiguration();
+        pool = await connectDatabase();
+        await requireSchema(pool);
+        const result = await new PostgresCrawlQueue(pool).cleanSession('sakuranovel');
+        console.log(
+          result
+            ? `[OK] Sesi ${result.runId} dibersihkan | ${result.cancelledJobs} job dibatalkan. Data novel/chapter tetap tersimpan.`
+            : '[OK] Tidak ada sesi yang perlu dibersihkan.',
+        );
+        console.log('[NEXT] Jalankan npm run catalog:sync-empty.');
+      } catch (error) {
+        reportError(error);
+      } finally {
+        await pool?.end();
+      }
+    });
   cli
     .command('catalog:status')
     .description('Lihat progres antrean tanpa Chrome.')
@@ -187,7 +225,7 @@ export function registerCatalogCommands(cli: Command) {
   );
 }
 async function execute(
-  kind: 'sync' | 'crawl' | 'import',
+  kind: 'sync' | 'crawl' | 'import' | 'empty',
   input: string,
   files: string[],
   opts: CatalogOptions,
@@ -203,7 +241,21 @@ async function execute(
   process.on('SIGTERM', stop);
   try {
     loadConfiguration();
-    const config = workerConfiguration(kind === 'crawl' ? (opts.workers ?? 1) : 1);
+    assert(
+      !opts.resume || (!opts.newRun && (kind === 'crawl' || kind === 'empty')),
+      '--resume untuk crawl/sync-empty dan tidak digabung --new-run.',
+    );
+    assert(
+      kind !== 'empty' || opts.browser === 'extension',
+      'Sync chapter kosong menggunakan --browser extension.',
+    );
+    assert(
+      kind !== 'empty' || (!opts.refresh && !opts.metadataOnly),
+      'Sync chapter kosong tidak memakai --refresh atau --metadata-only.',
+    );
+    const config = workerConfiguration(
+      kind === 'crawl' || kind === 'empty' ? (opts.workers ?? 1) : 1,
+    );
     assert(
       kind !== 'crawl' || opts.browser === 'extension' || config.workers === 1,
       'Playwright hanya mendukung satu worker.',
