@@ -83,7 +83,7 @@ Untuk adapter Playwright, jalankan `npm run browser:install` terlebih dahulu. Ad
 
 ## Ilustrasi dan EPUBCheck
 
-Host aset default adalah `sakuranovel.id`. Untuk CDN tambahan, gunakan `--asset-host cdn.example.com` dan berikan izin hostname yang sama melalui popup ekstensi. Gambar isi wajib tersedia dan valid; kegagalan menghentikan job. Cover opsional dan dapat dihilangkan dengan warning. Tidak ada gambar remote dalam EPUB.
+Aset dari semua host HTTPS publik diizinkan otomatis; tidak perlu konfigurasi CDN per hostname. Gambar isi wajib tersedia dan valid; kegagalan menghentikan job. Cover opsional dan dapat dihilangkan dengan warning. Tidak ada gambar remote dalam EPUB.
 
 Jika Java 11+ dan [EPUBCheck resmi](https://github.com/w3c/epubcheck/releases) sudah tersedia, tambahkan:
 
@@ -132,7 +132,7 @@ Hanya satu job boleh memakai data directory yang sama. Lock dengan PID yang terb
 | Native host terputus/tidak ditemukan | Ikuti troubleshooting di panduan ekstensi                                |
 | Parser gagal                         | Baca alasan dan file JSON di `diagnostics/` yang ditampilkan terminal    |
 | Review diperlukan / exit 3           | Periksa evidence dan review; jangan menghapus konflik agar proses lanjut |
-| Host ilustrasi ditolak               | Tambahkan `--asset-host` dan izin host pada popup                        |
+| Host ilustrasi ditolak               | Reload extension terbaru dan aktifkan akses situs HTTPS di Chrome                        |
 | Tab ditutup / koneksi putus          | Mulai ulang command yang sama dan hubungkan lagi                         |
 | Inventory berubah                    | Tinjau perubahan sebelum membuat snapshot baru; versi tidak dicampur     |
 | EPUBCheck gagal                      | Periksa `epubcheck-report.json`; output lama tetap aman                  |
@@ -463,3 +463,5 @@ npm run catalog:sync-empty -- --resume --workers 3
 ```
 
 `--resume` memakai ID run, URL awal, limit dan opsi scraping sesi sebelumnya. Job selesai dilewati; job terputus, partial dan gagal diantrekan ulang. Chapter complete tetap dilewati kecuali sesi aslinya memakai refresh. Delay dan jumlah worker mengikuti command saat ini. Sesi yang dibersihkan/cancelled tidak bisa di-resume. Tanpa flag, command yang sama otomatis melanjutkan run belum selesai jika opsi cocok.
+
+Aset gambar dari semua host HTTPS publik kini diizinkan otomatis tanpa `--asset-host` atau pemberian izin per hostname. Setelah update ke extension 0.3.2, reload extension di `chrome://extensions` dan izinkan akses situs HTTPS bila Chrome meminta. Navigasi novel tetap memakai SakuraNovel.

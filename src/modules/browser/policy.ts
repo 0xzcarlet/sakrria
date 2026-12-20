@@ -20,7 +20,7 @@ export function browserPolicy(url: string, extraAssetHosts: string[] = []): Brow
     minDelayMs: 3000,
     assets: {
       allowed: true,
-      hosts: [...new Set([host, ...extraAssetHosts.map((h) => h.toLowerCase())])],
+      hosts: [...new Set(['*', host, ...extraAssetHosts.map((h) => h.toLowerCase())])],
     },
   };
 }
@@ -40,7 +40,13 @@ export function validateAssetUrl(input: string, policy: BrowserPolicy): URL {
   );
   assert(policy.assets.allowed, 'Pengambilan aset belum diizinkan pada konfigurasi browser.', 4);
   assert(
-    policy.assets.hosts.includes(url.hostname),
+    /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i.test(url.hostname) &&
+      !/(^|\.)(localhost|local|internal)$/.test(url.hostname),
+    'Host aset harus hostname HTTPS publik.',
+    4,
+  );
+  assert(
+    policy.assets.hosts.includes('*') || policy.assets.hosts.includes(url.hostname),
     `Aset belum diizinkan untuk host ${url.hostname}. Tambahkan --asset-host ${url.hostname}; pada ekstensi, berikan izin hostname yang sama melalui popup.`,
     4,
   );

@@ -27,8 +27,9 @@ test('URL guards stay active; runtime browser config needs no permission file', 
     a.throws(() => sourceUrl(u, true));
   const policy = browserPolicy(url);
   a.equal(policy.minDelayMs, 3000);
-  a.deepEqual(policy.assets.hosts, ['sakuranovel.id']);
+  a.deepEqual(policy.assets.hosts, ['*', 'sakuranovel.id']);
   a.deepEqual(browserPolicy(url, ['cdn.example.com']).assets.hosts, [
+    '*',
     'sakuranovel.id',
     'cdn.example.com',
   ]);

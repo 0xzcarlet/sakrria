@@ -111,6 +111,10 @@ test('verification waits through partial DOM and resumes only when ready', async
 test('asset URL policy gives actionable host errors without leaking paths, credentials or signed query strings', async () => {
   const { browserPolicy, validateAssetUrl } = await import('../src/modules/browser/policy.js');
   const policy = browserPolicy('https://sakuranovel.id/series/example/');
+  a.equal(validateAssetUrl('https://litenovel.id/image.webp', policy).hostname, 'litenovel.id');
+  for (const host of ['localhost', '127.0.0.1', '[::1]', 'a.internal'])
+    a.throws(() => validateAssetUrl(`https://${host}/image.png`, policy));
+  policy.assets.hosts = ['sakuranovel.id'];
   a.throws(
     () => validateAssetUrl('https://images.example.com/private-image.png?token=SECRET', policy),
     (error: unknown) => {

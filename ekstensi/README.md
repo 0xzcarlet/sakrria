@@ -60,7 +60,7 @@ Permission tetap: Native Messaging, scripting, activeTab, observasi webRequest d
 
 Versi 0.2.0 mengamati status HTTP dan `Retry-After` dokumen pada tab terhubung. Header lain tidak diteruskan ke CLI. Reload untuk retry hanya diminta CLI pada HTTP sementara sesuai budget; challenge menunggu tindakan manual tanpa reload otomatis.
 
-Untuk ilustrasi CDN lain, tambahkan `--asset-host cdn.example.com` pada command CLI. Di popup, buka **Izin ilustrasi tambahan**, isi hostname yang sama, lalu berikan izin browser. Host tambahan bersifat opsional dan spesifik. Aset dari origin tab SakuraNovel diambil melalui isolated content script dengan credentials same-origin, sehingga sesi browser dipakai secara normal tanpa membaca atau mengekspor cookies. CDN lintas origin tetap memakai credentials omit. Semua aset memakai tanpa redirect, batas ukuran dan pemeriksaan MIME. Versi 0.3.1 memerlukan reload ekstensi setelah update. Antrean assign/release/cancel/reset sekarang terpisah per worker, sehingga tab lambat tidak menahan kontrol worker lain.
+Aset dari semua host HTTPS publik diizinkan otomatis tanpa konfigurasi per hostname. Aset dari origin tab SakuraNovel diambil melalui isolated content script dengan credentials same-origin, sehingga sesi browser dipakai secara normal tanpa membaca atau mengekspor cookies. CDN lintas origin tetap memakai credentials omit. Semua aset memakai tanpa redirect, batas ukuran dan pemeriksaan MIME. Versi 0.3.2 memerlukan reload ekstensi setelah update. Antrean assign/release/cancel/reset sekarang terpisah per worker, sehingga tab lambat tidak menahan kontrol worker lain.
 
 ## Worker katalog
 
@@ -80,7 +80,7 @@ Konfigurasi, migrasi, resume, status dan contoh satu command untuk lima worker a
 | Tab ditolak                       | Pilih tab HTTPS `sakuranovel.id`, bukan halaman settings/domain lain           |
 | File izin diminta                 | Build dan mulai ulang CLI terbaru; versi sekarang tidak memakai access-records |
 | Masih challenge                   | Periksa halaman dan selesaikan manual; hentikan bila situs menolak             |
-| Host ilustrasi ditolak            | Cocokkan `--asset-host` dan hostname yang diberi izin di popup                 |
+| Host ilustrasi ditolak            | Reload extension terbaru dan aktifkan akses situs HTTPS di Chrome                 |
 | Proses terlihat memakai alur lama | Ctrl+C, `npm run build`, jalankan ulang command yang sama tanpa `--refresh`    |
 
 Lokasi manifest native host:
@@ -89,3 +89,5 @@ Lokasi manifest native host:
 - Linux: `~/.config/google-chrome/NativeMessagingHosts/id.sakuranovel.epub.json`
 
 Untuk uninstall, hapus ekstensi dari Chrome serta manifest host di atas. Folder `native-host` dan file `extension-token` dalam data directory dapat dihapus setelah tidak dipakai. Jangan membagikan token, profil atau cache pribadi.
+
+Aset gambar dari semua host HTTPS publik kini diizinkan otomatis tanpa `--asset-host` atau pemberian izin per hostname. Setelah update ke extension 0.3.2, reload extension di `chrome://extensions` dan izinkan akses situs HTTPS bila Chrome meminta. Navigasi novel tetap memakai SakuraNovel.

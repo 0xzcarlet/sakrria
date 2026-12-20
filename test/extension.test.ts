@@ -130,7 +130,7 @@ test('extension browser polls challenge DOM without second navigation; off-targe
 test('extension manifest permissions and URL guards restrict browser access', async () => {
   const manifest = JSON.parse(await readFile('ekstensi/manifest.json', 'utf8'));
   a.equal(manifest.manifest_version, 3);
-  a.deepEqual(manifest.host_permissions, ['https://sakuranovel.id/*']);
+  a.deepEqual(manifest.host_permissions, ['https://*/*']);
   a.ok(!manifest.permissions.includes('cookies'));
   a.ok(!manifest.permissions.includes('debugger'));
   const path = new URL('../ekstensi/core.js', import.meta.url).href;
