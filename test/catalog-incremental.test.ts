@@ -66,6 +66,7 @@ async function setup() {
           listedDate: row.listed_published_date,
           current: true,
           complete: content.has(row.id),
+          terminalFailure: old?.terminalFailure ?? false,
           retryRequired:
             !!old?.retryRequired ||
             (!!old?.complete &&
@@ -80,8 +81,9 @@ async function setup() {
       known.get(ref.id)!.complete = true;
       known.get(ref.id)!.retryRequired = false;
     },
-    recordFailure: async (id) => {
-      known.get(id)!.retryRequired = true;
+    recordFailure: async (id, _message, terminal = false) => {
+      known.get(id)!.retryRequired = !terminal;
+      known.get(id)!.terminalFailure = terminal;
     },
   };
   const source: CatalogSource = {
@@ -118,6 +120,7 @@ async function setup() {
   return {
     service: new CatalogSyncService(repository, source, assets, silent),
     calls,
+    source,
     content,
     known,
     ref,
@@ -330,4 +333,41 @@ test('crawl report retains chapters already saved when a title fails halfway', a
   );
   a.equal(failed?.currentSeries?.saved, 2);
   a.ok(report.finishedAt);
+});
+
+test('scraping finishes empty/image chapters, continues, and skips them across sessions and refresh', async () => {
+  const s = await setup();
+  const read = s.source.chapter;
+  s.source.chapter = async (ref) => {
+    const page = await read(ref);
+    if (ref.id === s.ref(1).id) page.raw.html = '';
+    if (ref.id === s.ref(2).id) page.raw.html = '<p><img src="only.png"></p>';
+    return page;
+  };
+  const result = await s.service.sync(series);
+  a.equal(result.status, 'complete');
+  a.equal(result.saved, 1);
+  a.equal(result.failed, 2);
+  a.equal(result.pending, 0);
+  a.equal(result.remaining, 0);
+  a.equal(s.known.get(s.ref(1).id)?.terminalFailure, true);
+  s.calls.length = 0;
+  a.equal((await s.service.sync(series)).status, 'unchanged');
+  a.deepEqual(s.calls, []);
+  s.snapshot.chapters[0]!.rawLabel = 'Chapter 1 revised';
+  await s.service.sync(series, { refresh: true });
+  a.deepEqual(s.calls, [s.ref(3).id]);
+});
+
+test('scrape chapter limit counts empty chapters and leaves the rest pending', async () => {
+  const s = await setup();
+  const read = s.source.chapter;
+  s.source.chapter = async (ref) => ({ ...(await read(ref)), raw: { html: '' } });
+  const result = await s.service.sync(series, { limitChapters: 1 });
+  a.equal(result.status, 'partial');
+  a.equal(result.failed, 1);
+  a.equal(result.saved, 0);
+  a.equal(result.pending, 2);
+  a.equal(result.remaining, 2);
+  a.equal(s.calls.length, 1);
 });

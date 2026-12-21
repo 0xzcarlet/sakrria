@@ -16,7 +16,7 @@ export interface CatalogRepository {
   saveInventory(snapshot: CatalogSnapshot, cover: StoredAsset | null): Promise<void>;
   hasContent(id: string): Promise<boolean>;
   saveContent(novelId: string, ref: CatalogChapter, content: StoredContent): Promise<void>;
-  recordFailure(id: string, message: string): Promise<void>;
+  recordFailure(id: string, message: string, terminal?: boolean): Promise<void>;
 }
 export interface CatalogAssetStore {
   prepare?(asset: StoredAsset): Promise<StoredAsset>;

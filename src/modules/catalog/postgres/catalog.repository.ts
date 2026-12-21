@@ -106,7 +106,7 @@ export class PostgresCatalogRepository implements CatalogRepository {
     const result = await this.pool.query(
       `SELECT n.source_url AS url,n.title,count(*)::integer AS pending
        FROM novels n JOIN chapters c ON c.novel_id=n.id
-       WHERE n.source_id=$1 AND (c.content_status<>'complete'
+       WHERE n.source_id=$1 AND c.content_status<>'failed' AND (c.content_status<>'complete'
          OR NULLIF(btrim(c.content_html),'') IS NULL OR NULLIF(btrim(c.content_text),'') IS NULL)
        GROUP BY n.id ORDER BY n.title,n.id`,
       [sourceId],
@@ -121,7 +121,7 @@ export class PostgresCatalogRepository implements CatalogRepository {
       `SELECT id,source_url AS url,raw_label AS "rawLabel",raw_index AS "rawIndex",
        number_candidates AS "numberCandidates",kind,sequence_index AS "sequenceIndex",
        listed_published_date::text,listed_published_raw FROM chapters
-       WHERE novel_id=$1 AND (content_status<>'complete'
+       WHERE novel_id=$1 AND content_status<>'failed' AND (content_status<>'complete'
          OR NULLIF(btrim(content_html),'') IS NULL OR NULLIF(btrim(content_text),'') IS NULL)
        ORDER BY sequence_index NULLS LAST,raw_index,id`,
       [novel.id],
@@ -144,7 +144,7 @@ export class PostgresCatalogRepository implements CatalogRepository {
       }
       const chapters = (
         await client.query(
-          `SELECT id,source_url AS url,raw_label AS "rawLabel",listed_published_date::text AS "listedDate",content_status='complete' AS complete,last_error IS NOT NULL AS "retryRequired",last_seen_at=$2 AS current FROM chapters WHERE novel_id=$1`,
+          `SELECT id,source_url AS url,raw_label AS "rawLabel",listed_published_date::text AS "listedDate",content_status='complete' AS complete,(last_error IS NOT NULL AND content_status<>'failed') AS "retryRequired",content_status='failed' AS "terminalFailure",last_seen_at=$2 AS current FROM chapters WHERE novel_id=$1`,
           [novelId, novel.metadata_scraped_at],
         )
       ).rows;
@@ -302,7 +302,7 @@ export class PostgresCatalogRepository implements CatalogRepository {
         );
     });
   }
-  async recordFailure(id: string, message: string) {
+  async recordFailure(id: string, message: string, terminal = false) {
     await transaction(this.pool, async (client) => {
       const novel = (
         await client.query(
@@ -312,10 +312,18 @@ export class PostgresCatalogRepository implements CatalogRepository {
       ).rows[0];
       assert(novel, 'Chapter belum terdaftar.');
       await this.guard(client, novel.source_id, novel.source_url);
-      await client.query('UPDATE chapters SET last_attempt_at=now(),last_error=$2 WHERE id=$1', [
-        id,
-        [...message].slice(0, 1024).join(''),
-      ]);
+      if (terminal) {
+        await client.query(
+          "UPDATE chapters SET content_status='failed',content_html=NULL,content_text=NULL,content_hash=NULL,content_scraped_at=NULL,last_attempt_at=now(),last_error=$2,updated_at=now() WHERE id=$1",
+          [id, [...message].slice(0, 1024).join('')],
+        );
+        await client.query('DELETE FROM chapter_assets WHERE chapter_id=$1', [id]);
+      } else {
+        await client.query('UPDATE chapters SET last_attempt_at=now(),last_error=$2 WHERE id=$1', [
+          id,
+          [...message].slice(0, 1024).join(''),
+        ]);
+      }
     });
   }
 }

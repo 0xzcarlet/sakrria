@@ -6,6 +6,7 @@ export interface KnownChapter {
   listedDate: string | null;
   complete: boolean;
   retryRequired: boolean;
+  terminalFailure?: boolean;
   current: boolean;
 }
 export interface CatalogSyncState {
@@ -17,6 +18,7 @@ export interface SyncResult {
   status: 'unchanged' | 'complete' | 'partial' | 'metadata_only';
   discovered: number;
   saved: number;
+  failed?: number;
   skipped: number;
   added: number;
   changed: number;

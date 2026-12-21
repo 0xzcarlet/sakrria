@@ -36,7 +36,7 @@ export class SakuraCatalogSource implements CatalogSource {
   async chapter(ref: CatalogChapter) {
     const reader = this.current ?? new SakuraSource(ref.url, this.browser, this.diagnosticsRoot);
     return reader.readPage(ref.url, 'chapter', (html) => {
-      const raw = parseChapter(html, ref);
+      const raw = parseChapter(html, ref, [], true);
       const $ = load(html);
       return { raw, title: $('h2.title-chapter').text().trim(), ...pagePublication(html, ref.url) };
     });

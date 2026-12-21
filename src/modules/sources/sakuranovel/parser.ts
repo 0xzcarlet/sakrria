@@ -80,7 +80,12 @@ const normalizedHeading = (s: string) =>
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/\s+Bahasa Indonesia$/i, '');
-export function parseChapter(html: string, ref: ChapterRef, aliases: string[] = []): RawChapter {
+export function parseChapter(
+  html: string,
+  ref: ChapterRef,
+  aliases: string[] = [],
+  allowEmpty = false,
+): RawChapter {
   const $ = load(html),
     title = $('h2.title-chapter'),
     content = $('#chapter-content');
@@ -108,7 +113,7 @@ export function parseChapter(html: string, ref: ChapterRef, aliases: string[] = 
   );
   const text = content.text().trim();
   assert(
-    text &&
+    (allowEmpty || text) &&
       !/^(?:error|not found|access denied|chapter (?:locked|not found)|preview)\b/i.test(text),
     'Chapter kosong/error/preview.',
   );

@@ -4,6 +4,7 @@ import { CatalogSyncService } from '../src/modules/catalog/sync.service.js';
 import { SakuraCatalogSource } from '../src/modules/sources/sakuranovel/catalog.source.js';
 import { SavedPagesBrowser } from '../src/modules/sources/saved-pages.browser.js';
 import { chapterRef } from '../src/modules/novel/order.js';
+import { parseChapter } from '../src/modules/sources/sakuranovel/parser.js';
 import { AppError } from '../src/shared/errors.js';
 import type {
   CatalogRepository,
@@ -25,6 +26,7 @@ function fixture() {
   const saved: StoredContent[] = [],
     fetched: string[] = [],
     failed: string[] = [],
+    terminal: string[] = [],
     logs: string[] = [];
   const unexpected = async (): Promise<never> => {
     throw new Error('Unexpected metadata/asset operation');
@@ -35,11 +37,12 @@ function fixture() {
     hasContent: unexpected,
     saveContent: async (novelId, ref, content) => {
       a.equal(novelId, inventory.novelId);
-      a.equal(ref.id, inventory.chapters[saved.length]!.id);
+      a.equal(ref.url, fetched.at(-1));
       saved.push(content);
     },
-    recordFailure: async (id) => {
+    recordFailure: async (id, _message, permanent) => {
       failed.push(id);
+      if (permanent) terminal.push(id);
     },
   };
   const source: CatalogSource = {
@@ -58,7 +61,7 @@ function fixture() {
   };
   const assets: CatalogAssetStore = { put: unexpected, verify: unexpected };
   const service = new CatalogSyncService(repository, source, assets, (s) => logs.push(s));
-  return { inventory, source, service, saved, fetched, failed, logs };
+  return { inventory, source, service, saved, fetched, failed, terminal, logs };
 }
 test('empty sync uses persisted chapter URLs, strips images, and reports title and remaining count', async () => {
   const f = fixture();
@@ -172,4 +175,89 @@ test('sync-empty defaults to zero delay and accepts explicit zero while other co
   a.equal(crawl.opts().delayMs, 10);
   crawl.parseOptions(['--delay-ms', '10']);
   a.equal(crawl.opts().delayMs, 10);
+});
+
+for (const html of [
+  '',
+  '<p> &nbsp; </p>',
+  '<p><img src="https://example.com/only.png"></p>',
+  '<svg><text>Illustration</text></svg>',
+]) {
+  test(`empty sync finishes non-text chapter and continues: ${html}`, async () => {
+    const f = fixture();
+    const read = f.source.chapter;
+    f.source.chapter = async (ref) => {
+      const page = await read(ref);
+      if (ref === f.inventory.chapters[1]) page.raw.html = html;
+      return page;
+    };
+    const progress: number[] = [];
+    const result = await f.service.syncMissing(f.inventory, {
+      onProgress: async (p) => {
+        progress.push(p.pending);
+      },
+    });
+    a.equal(result.status, 'complete');
+    a.equal(result.saved, 2);
+    a.equal(result.failed, 1);
+    a.equal(result.pending, 0);
+    a.equal(result.remaining, 0);
+    a.deepEqual(f.terminal, [f.inventory.chapters[1]!.id]);
+    a.deepEqual(progress, [2, 1, 0]);
+    a.equal(f.fetched.length, 3);
+    a.ok(f.logs.some((s) => s.includes('[FAILED DONE]')));
+  });
+}
+
+test('empty sync chapter limit counts terminal failures as finished work', async () => {
+  const f = fixture();
+  const read = f.source.chapter;
+  f.source.chapter = async (ref) => ({
+    ...(await read(ref)),
+    raw: { html: '<img src="only.png">' },
+  });
+  const result = await f.service.syncMissing(f.inventory, { limitChapters: 1 });
+  a.equal(result.saved, 0);
+  a.equal(result.failed, 1);
+  a.equal(result.remaining, 2);
+  a.equal(f.fetched.length, 1);
+});
+
+test('catalog accepts verified empty containers immediately but still rejects invalid pages', async () => {
+  const ref = fixture().inventory.chapters[0]!;
+  for (const body of ['', '<img src="only.png">']) {
+    const html = `<h2 class="title-chapter">${ref.rawLabel}</h2><div id="chapter-content">${body}</div>`;
+    const source = new SakuraCatalogSource({
+      open: async () => {},
+      close: async () => {},
+      asset: async () => {
+        throw new Error('Unexpected asset request');
+      },
+      navigate: async (_url, ready) => {
+        a.equal(ready(html), true, 'empty chapter must not cause navigation retries');
+        return html;
+      },
+    });
+    a.equal((await source.chapter(ref)).raw.html, body);
+    a.throws(() => parseChapter(html, ref), /kosong/);
+    a.throws(
+      () => parseChapter(html.replace(ref.rawLabel, 'Wrong chapter'), ref, [], true),
+      /Identitas/,
+    );
+    a.throws(
+      () => parseChapter(html.replace('chapter-content', 'other'), ref, [], true),
+      /Kontainer/,
+    );
+    a.throws(() => parseChapter(html + '<div class="locked"></div>', ref, [], true), /locked/);
+  }
+  a.throws(
+    () =>
+      parseChapter(
+        `<h2 class="title-chapter">${ref.rawLabel}</h2><div id="chapter-content">Access denied</div>`,
+        ref,
+        [],
+        true,
+      ),
+    /error/,
+  );
 });

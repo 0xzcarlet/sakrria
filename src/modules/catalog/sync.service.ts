@@ -9,7 +9,7 @@ import type { CatalogRepository, CatalogSource, CatalogAssetStore } from './port
 import type { CatalogChapter, StoredContent, MissingChapterInventory } from './models.js';
 import type { SyncResult } from './sync-state.js';
 import { validateSnapshot, validateStoredContent } from './validation.js';
-import { fatalCrawlError } from './errors.js';
+import { EmptyChapterError, fatalCrawlError } from './errors.js';
 export interface SyncOptions {
   refresh?: boolean;
   metadataOnly?: boolean;
@@ -18,6 +18,7 @@ export interface SyncOptions {
   chapterUrls?: Set<string>;
   onProgress?: (progress: {
     saved: number;
+    failed?: number;
     skipped: number;
     pending: number;
     needed: number;
@@ -58,12 +59,15 @@ export class CatalogSyncService {
     const added = snapshot.chapters.filter((c) => !currentIds.has(c.id)).length;
     const removed = [...currentIds].filter((id) => !sourceIds.has(id)).length;
     const needsFetch = (id: string) =>
-      options.refresh ||
-      !known.get(id)?.complete ||
-      known.get(id)?.retryRequired ||
-      changedIds.has(id);
+      !known.get(id)?.terminalFailure &&
+      (options.refresh ||
+        !known.get(id)?.complete ||
+        known.get(id)?.retryRequired ||
+        changedIds.has(id));
     const pendingIds = new Set(
-      snapshot.chapters.filter((c) => !known.get(c.id)?.complete).map((c) => c.id),
+      snapshot.chapters
+        .filter((c) => !known.get(c.id)?.complete && !known.get(c.id)?.terminalFailure)
+        .map((c) => c.id),
     );
     const retryCount = snapshot.chapters.filter((c) => known.get(c.id)?.retryRequired).length;
     this.log(
@@ -112,6 +116,7 @@ export class CatalogSyncService {
     const result = {
       discovered: snapshot.chapters.length,
       saved: 0,
+      failed: 0,
       skipped: 0,
       added,
       changed: changedIds.size,
@@ -129,7 +134,7 @@ export class CatalogSyncService {
       const unchanged = previous && !added && !removed && !changedIds.size && !pendingIds.size;
       this.log(
         unchanged
-          ? '[SKIP SERIES] Inventory identik dan seluruh chapter complete; lanjut judul berikutnya.'
+          ? '[SKIP SERIES] Inventory identik dan seluruh chapter selesai; lanjut judul berikutnya.'
           : '[CACHE] Tidak ada chapter terpilih yang perlu diunduh.',
       );
       return {
@@ -145,7 +150,11 @@ export class CatalogSyncService {
       check();
       const ref = refs.get(candidate.id)!;
       if (!work.has(ref.id)) continue;
-      if (options.limitChapters !== undefined && result.saved >= options.limitChapters) break;
+      if (
+        options.limitChapters !== undefined &&
+        result.saved + result.failed >= options.limitChapters
+      )
+        break;
       const reason = options.refresh
         ? 'refresh'
         : !known.has(ref.id)
@@ -167,11 +176,20 @@ export class CatalogSyncService {
       } catch (error) {
         const message =
           error instanceof AppError ? error.message : 'Pengambilan/validasi chapter gagal.';
-        await this.repository.recordFailure(ref.id, message).catch(() => {});
-        throw error;
+        check();
+        if (error instanceof EmptyChapterError) {
+          await this.repository.recordFailure(ref.id, message, true);
+          result.failed++;
+          pendingIds.delete(ref.id);
+          this.log(`[FAILED DONE] ${ref.rawLabel} | ${message}`);
+        } else {
+          await this.repository.recordFailure(ref.id, message).catch(() => {});
+          throw error;
+        }
       }
       await options.onProgress?.({
         saved: result.saved,
+        failed: result.failed,
         skipped: result.skipped,
         pending: pendingIds.size,
         needed: work.size,
@@ -180,8 +198,8 @@ export class CatalogSyncService {
     return {
       ...result,
       pending: pendingIds.size,
-      remaining: work.size - result.saved,
-      status: pendingIds.size || work.size > result.saved ? 'partial' : 'complete',
+      remaining: work.size - result.saved - result.failed,
+      status: pendingIds.size || work.size > result.saved + result.failed ? 'partial' : 'complete',
     };
   }
   async syncMissing(
@@ -189,7 +207,8 @@ export class CatalogSyncService {
     options: SyncOptions = {},
   ): Promise<SyncResult> {
     const { novelId, title, chapters } = inventory;
-    let saved = 0;
+    let saved = 0,
+      failed = 0;
     const check = () => {
       if (options.signal?.aborted) throw new AppError('Sync chapter kosong diinterupsi.', 130);
     };
@@ -197,44 +216,53 @@ export class CatalogSyncService {
     this.log(`[TITLE] ${title} | sisa ${chapters.length} chapter kosong`);
     for (const ref of chapters) {
       check();
-      if (options.limitChapters !== undefined && saved >= options.limitChapters) break;
-      this.log(`[FETCH] ${title} | ${ref.rawLabel} | sisa ${chapters.length - saved} | ${ref.url}`);
+      if (options.limitChapters !== undefined && saved + failed >= options.limitChapters) break;
+      this.log(
+        `[FETCH] ${title} | ${ref.rawLabel} | sisa ${chapters.length - saved - failed} | ${ref.url}`,
+      );
       try {
         const content = await this.readChapter(ref);
         check();
         validateStoredContent(content);
         await this.repository.saveContent(novelId, ref, content);
+        saved++;
+        this.log(
+          `[SAVED] ${title} | ${ref.rawLabel} | ${saved}/${chapters.length} | sisa ${chapters.length - saved - failed}`,
+        );
       } catch (error) {
-        if (!options.signal?.aborted)
-          await this.repository
-            .recordFailure(
-              ref.id,
-              error instanceof AppError ? error.message : 'Pengambilan/validasi chapter gagal.',
-            )
-            .catch(() => {});
-        throw error;
+        check();
+        const message =
+          error instanceof AppError ? error.message : 'Pengambilan/validasi chapter gagal.';
+        if (error instanceof EmptyChapterError) {
+          await this.repository.recordFailure(ref.id, message, true);
+          failed++;
+          this.log(
+            `[FAILED DONE] ${title} | ${ref.rawLabel} | sisa ${chapters.length - saved - failed} | ${message}`,
+          );
+        } else {
+          await this.repository.recordFailure(ref.id, message).catch(() => {});
+          throw error;
+        }
       }
-      saved++;
-      this.log(
-        `[SAVED] ${title} | ${ref.rawLabel} | ${saved}/${chapters.length} | sisa ${chapters.length - saved}`,
-      );
       await options.onProgress?.({
         saved,
+        failed,
         skipped: 0,
-        pending: chapters.length - saved,
+        pending: chapters.length - saved - failed,
         needed: chapters.length,
       });
     }
     return {
-      status: saved === chapters.length ? 'complete' : 'partial',
+      status: saved + failed === chapters.length ? 'complete' : 'partial',
       discovered: chapters.length,
       saved,
+      failed,
       skipped: 0,
       added: 0,
       changed: 0,
       removed: 0,
-      pending: chapters.length - saved,
-      remaining: chapters.length - saved,
+      pending: chapters.length - saved - failed,
+      remaining: chapters.length - saved - failed,
     };
   }
   private async readChapter(ref: CatalogChapter): Promise<StoredContent> {
@@ -242,11 +270,21 @@ export class CatalogSyncService {
     const $ = load(page.raw.html, {}, false);
     // Catalog content is text-only. Remove illustrations before URL validation or fetching.
     $('img,picture').remove();
-    const normalized = await sanitize($.html(), ref.url, {
-      add: async () => {
-        throw new AppError('Gambar chapter tidak boleh diunduh oleh katalog.');
-      },
-    });
+    let normalized: Awaited<ReturnType<typeof sanitize>>;
+    try {
+      normalized = await sanitize($.html(), ref.url, {
+        add: async () => {
+          throw new AppError('Gambar chapter tidak boleh diunduh oleh katalog.');
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof AppError &&
+        ['Chapter kosong.', 'Chapter tanpa teks.'].includes(error.message)
+      )
+        throw new EmptyChapterError();
+      throw error;
+    }
     return {
       title: page.title,
       content_html: normalized.content,

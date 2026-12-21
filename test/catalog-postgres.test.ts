@@ -39,7 +39,7 @@ test(
     await migrate(pool);
     await migrate(pool);
     await requireSchema(pool);
-    a.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_migrations')).rows[0].n, 4);
+    a.equal((await pool.query('SELECT count(*)::int AS n FROM catalog_migrations')).rows[0].n, 5);
     const root = await temp(t);
     const browser = await SavedPagesBrowser.openFiles([
       'examples/page title novel.html',
@@ -505,6 +505,85 @@ test(
     a.equal(
       (await pool.query('SELECT source_id FROM novel_tags')).rows[0].source_id,
       'sakuranovel',
+    );
+  },
+);
+
+test(
+  'PostgreSQL persists terminal chapter failures and excludes them from scraping and sync-empty',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    const admin = new Pool({ connectionString: process.env.TEST_DATABASE_URL });
+    const schema = 'terminal_test_' + randomUUID().replaceAll('-', '');
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    const pool = new Pool({
+      connectionString: process.env.TEST_DATABASE_URL,
+      options: `-c search_path=${schema}`,
+    });
+    t.after(async () => {
+      await pool.end();
+      await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.end();
+    });
+    await migrate(pool);
+    const browser = await SavedPagesBrowser.openFiles(['examples/page title novel.html']);
+    const source = new SakuraCatalogSource(browser);
+    const snapshot = await source.discover(url);
+    const selected = snapshot.chapters.slice(0, 3);
+    const calls: string[] = [];
+    source.chapter = async (ref) => {
+      calls.push(ref.id);
+      return {
+        title: ref.rawLabel,
+        raw: { html: ref.id === selected[2]!.id ? '<p>Narrative.</p>' : '<img src="only.png">' },
+        source_published_at: null,
+        source_updated_at: null,
+        uploader_name: null,
+      };
+    };
+    const repo = new PostgresCatalogRepository(pool);
+    const service = new CatalogSyncService(
+      repo,
+      source,
+      {
+        put: async () => {
+          throw new Error('Skip cover');
+        },
+        verify: async () => false,
+      },
+      () => {},
+    );
+    const result = await service.sync(url, { chapterUrls: new Set(selected.map((c) => c.url)) });
+    a.equal(result.failed, 2);
+    a.equal(result.saved, 1);
+    const failed = (
+      await pool.query('SELECT content_status,last_error,content_html FROM chapters WHERE id=$1', [
+        selected[0]!.id,
+      ])
+    ).rows[0];
+    a.equal(failed.content_status, 'failed');
+    a.match(failed.last_error, /tanpa teks/);
+    a.equal(failed.content_html, null);
+    a.equal(await repo.hasContent(selected[0]!.id), false);
+    const state = await repo.getSyncState(snapshot.novel.id);
+    a.equal(state!.chapters.find((c) => c.id === selected[0]!.id)?.terminalFailure, true);
+    a.equal(state!.chapters.find((c) => c.id === selected[0]!.id)?.retryRequired, false);
+    calls.length = 0;
+    await service.sync(url, { chapterUrls: new Set(selected.map((c) => c.url)) });
+    a.deepEqual(calls, []);
+    const missing = await repo.missingChapters(url);
+    a.equal(missing.chapters.length, snapshot.chapters.length - 3);
+    a.ok(missing.chapters.every((c) => !selected.some((ref) => ref.id === c.id)));
+    const next = { ...missing, chapters: missing.chapters.slice(0, 2) };
+    const emptyResult = await service.syncMissing(next);
+    a.equal(emptyResult.status, 'complete');
+    a.equal(emptyResult.failed, 2);
+    a.equal(emptyResult.saved, 0);
+    const after = await repo.missingChapters(url);
+    a.equal(after.chapters.length, missing.chapters.length - 2);
+    a.equal((await repo.missingSeries('sakuranovel'))[0]!.pending, after.chapters.length);
+    await a.rejects(
+      pool.query("UPDATE chapters SET content_status='complete' WHERE id=$1", [selected[0]!.id]),
     );
   },
 );

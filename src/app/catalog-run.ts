@@ -213,13 +213,13 @@ export async function executeCatalogRun(input: {
           try {
             if (kind === 'empty') {
               const inventory = await repository.missingChapters(lease.url);
-              let lastSaved = 0;
+              let lastPending = inventory.chapters.length;
               return await service.syncMissing(inventory, {
                 ...opts,
                 signal: attempt.signal,
                 onProgress: async (progress) => {
-                  emptyRemaining -= progress.saved - lastSaved;
-                  lastSaved = progress.saved;
+                  emptyRemaining -= lastPending - progress.pending;
+                  lastPending = progress.pending;
                   setTitle(`Sync ${inventory.title} | sisa ${emptyRemaining} chapter`);
                   log(`[TOTAL] sisa ${emptyRemaining} chapter kosong`);
                   await opts.onProgress?.(progress);
