@@ -9,6 +9,7 @@ import { load } from 'cheerio';
 import { sourceUrl } from './url.js';
 import type { NovelMetadata } from '../../catalog/models.js';
 import { savePageDiagnostics } from '../diagnostics.js';
+import { PageParseError } from '../errors.js';
 import type { Source } from '../ports.js';
 export class SakuraSource implements Source {
   private review: OrderReview | null = null;
@@ -140,7 +141,12 @@ export class SakuraSource implements Source {
         }
       });
       observed = html;
-      return parse(html);
+      try {
+        return parse(html);
+      } catch (error) {
+        failure = error;
+        throw error;
+      }
     } catch (e) {
       if (
         e instanceof AppError &&
@@ -153,10 +159,9 @@ export class SakuraSource implements Source {
       const path = this.diagnosticsRoot
         ? await savePageDiagnostics(this.diagnosticsRoot, observed, url, stage, reason)
         : undefined;
-      throw new AppError(
-        `${stage === 'series' ? 'Parser seri' : 'Parser chapter'}: ${reason}${path ? ` Diagnostik: ${path}` : ''}`,
-        original instanceof AppError ? original.exitCode : 1,
-      );
+      const message = `${stage === 'series' ? 'Parser seri' : 'Parser chapter'}: ${reason}${path ? ` Diagnostik: ${path}` : ''}`;
+      if (failure instanceof AppError) throw new PageParseError(message, failure.exitCode, stage);
+      throw new AppError(message, original instanceof AppError ? original.exitCode : 1);
     }
   }
 

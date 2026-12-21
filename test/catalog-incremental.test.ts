@@ -6,6 +6,7 @@ import { CatalogSyncService } from '../src/modules/catalog/sync.service.js';
 import { CatalogCrawlService, type CrawlReport } from '../src/modules/catalog/crawl.service.js';
 import { chapterRef } from '../src/modules/novel/order.js';
 import { hash } from '../src/shared/hash.js';
+import { PageParseError } from '../src/modules/sources/errors.js';
 import { AppError } from '../src/shared/errors.js';
 import type { CatalogRepository, CatalogSource } from '../src/modules/catalog/ports.js';
 import type { CatalogSnapshot, StoredAsset, StoredContent } from '../src/modules/catalog/models.js';
@@ -370,4 +371,35 @@ test('scrape chapter limit counts empty chapters and leaves the rest pending', a
   a.equal(result.pending, 2);
   a.equal(result.remaining, 2);
   a.equal(s.calls.length, 1);
+});
+
+test('scrape persists parser failures as terminal, finishes the novel and does not revisit them', async () => {
+  const s = await setup();
+  const read = s.source.chapter;
+  s.source.chapter = async (ref) => {
+    const page = await read(ref);
+    if (ref.id === s.ref(1).id)
+      throw new PageParseError(
+        'Parser chapter: Identitas judul chapter berbeda; review diperlukan.',
+        3,
+        'chapter',
+      );
+    if (ref.id === s.ref(2).id)
+      throw new PageParseError(
+        'Parser chapter: Chapter terpotong/preview/locked atau pagination belum terverifikasi.',
+        2,
+        'chapter',
+      );
+    return page;
+  };
+  const result = await s.service.sync(series);
+  a.equal(result.status, 'complete');
+  a.equal(result.saved, 1);
+  a.equal(result.failed, 2);
+  a.equal(result.remaining, 0);
+  a.equal(s.known.get(s.ref(1).id)?.terminalFailure, true);
+  a.equal(s.known.get(s.ref(2).id)?.terminalFailure, true);
+  s.calls.length = 0;
+  a.equal((await s.service.sync(series)).status, 'unchanged');
+  a.deepEqual(s.calls, []);
 });

@@ -1,5 +1,6 @@
 import { AppError } from '../../shared/errors.js';
-export class EmptyChapterError extends AppError {
+export class TerminalChapterError extends AppError {}
+export class EmptyChapterError extends TerminalChapterError {
   constructor() {
     super(
       'Chapter tanpa teks (kosong atau hanya gambar); selesai dengan status failed, tidak di-retry.',

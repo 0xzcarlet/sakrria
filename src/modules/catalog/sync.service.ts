@@ -9,7 +9,8 @@ import type { CatalogRepository, CatalogSource, CatalogAssetStore } from './port
 import type { CatalogChapter, StoredContent, MissingChapterInventory } from './models.js';
 import type { SyncResult } from './sync-state.js';
 import { validateSnapshot, validateStoredContent } from './validation.js';
-import { EmptyChapterError, fatalCrawlError } from './errors.js';
+import { PageParseError } from '../sources/errors.js';
+import { EmptyChapterError, TerminalChapterError, fatalCrawlError } from './errors.js';
 export interface SyncOptions {
   refresh?: boolean;
   metadataOnly?: boolean;
@@ -177,7 +178,7 @@ export class CatalogSyncService {
         const message =
           error instanceof AppError ? error.message : 'Pengambilan/validasi chapter gagal.';
         check();
-        if (error instanceof EmptyChapterError) {
+        if (error instanceof TerminalChapterError) {
           await this.repository.recordFailure(ref.id, message, true);
           result.failed++;
           pendingIds.delete(ref.id);
@@ -233,7 +234,7 @@ export class CatalogSyncService {
         check();
         const message =
           error instanceof AppError ? error.message : 'Pengambilan/validasi chapter gagal.';
-        if (error instanceof EmptyChapterError) {
+        if (error instanceof TerminalChapterError) {
           await this.repository.recordFailure(ref.id, message, true);
           failed++;
           this.log(
@@ -266,7 +267,14 @@ export class CatalogSyncService {
     };
   }
   private async readChapter(ref: CatalogChapter): Promise<StoredContent> {
-    const page = await this.source.chapter(ref);
+    let page;
+    try {
+      page = await this.source.chapter(ref);
+    } catch (error) {
+      if (error instanceof PageParseError && error.stage === 'chapter')
+        throw new TerminalChapterError(error.message, error.exitCode);
+      throw error;
+    }
     const $ = load(page.raw.html, {}, false);
     // Catalog content is text-only. Remove illustrations before URL validation or fetching.
     $('img,picture').remove();

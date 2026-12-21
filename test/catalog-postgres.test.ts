@@ -13,6 +13,7 @@ import { migrate, requireSchema } from '../src/modules/catalog/postgres/migrate.
 import { PostgresCatalogRepository } from '../src/modules/catalog/postgres/catalog.repository.js';
 import { SavedPagesBrowser } from '../src/modules/sources/saved-pages.browser.js';
 import { SakuraCatalogSource } from '../src/modules/sources/sakuranovel/catalog.source.js';
+import { PageParseError } from '../src/modules/sources/errors.js';
 import { CatalogSyncService } from '../src/modules/catalog/sync.service.js';
 import { WebpAssets } from '../src/modules/catalog/webp-assets.js';
 import { temp } from './helpers.js';
@@ -533,6 +534,12 @@ test(
     const calls: string[] = [];
     source.chapter = async (ref) => {
       calls.push(ref.id);
+      if (ref.id !== selected[0]!.id && ref.id !== selected[2]!.id)
+        throw new PageParseError(
+          'Parser chapter: Identitas judul chapter berbeda; review diperlukan.',
+          3,
+          'chapter',
+        );
       return {
         title: ref.rawLabel,
         raw: { html: ref.id === selected[2]!.id ? '<p>Narrative.</p>' : '<img src="only.png">' },
@@ -564,6 +571,13 @@ test(
     a.equal(failed.content_status, 'failed');
     a.match(failed.last_error, /tanpa teks/);
     a.equal(failed.content_html, null);
+    const parserFailure = (
+      await pool.query('SELECT content_status,last_error FROM chapters WHERE id=$1', [
+        selected[1]!.id,
+      ])
+    ).rows[0];
+    a.equal(parserFailure.content_status, 'failed');
+    a.match(parserFailure.last_error, /Identitas judul chapter berbeda/);
     a.equal(await repo.hasContent(selected[0]!.id), false);
     const state = await repo.getSyncState(snapshot.novel.id);
     a.equal(state!.chapters.find((c) => c.id === selected[0]!.id)?.terminalFailure, true);

@@ -261,3 +261,68 @@ test('catalog accepts verified empty containers immediately but still rejects in
     /error/,
   );
 });
+
+for (const invalid of ['heading', 'locked', 'container']) {
+  test(`sync-empty flags actual parser failure (${invalid}) and continues within the same novel`, async () => {
+    const f = fixture();
+    const adapter = new SakuraCatalogSource({
+      open: async () => {},
+      close: async () => {},
+      asset: async () => {
+        throw new Error('Unexpected asset request');
+      },
+      navigate: async (url, ready) => {
+        f.fetched.push(url);
+        const ref = f.inventory.chapters.find((c) => c.url === url)!;
+        let html = `<h2 class="title-chapter">${ref.rawLabel}</h2><div id="chapter-content"><p>Narrative.</p></div>`;
+        if (ref === f.inventory.chapters[1]) {
+          if (invalid === 'heading') html = html.replace(ref.rawLabel, 'Wrong chapter');
+          if (invalid === 'locked') html += '<div class="locked"></div>';
+          if (invalid === 'container') html = html.replace('chapter-content', 'other');
+          a.equal(ready(html), false);
+          throw new AppError('Struktur halaman tidak dikenal atau konten belum lengkap.');
+        }
+        a.equal(ready(html), true);
+        return html;
+      },
+    });
+    f.source.chapter = (ref) => adapter.chapter(ref);
+    const progress: number[] = [];
+    const result = await f.service.syncMissing(f.inventory, {
+      onProgress: async (p) => {
+        progress.push(p.pending);
+      },
+    });
+    a.equal(result.status, 'complete');
+    a.equal(result.saved, 2);
+    a.equal(result.failed, 1);
+    a.equal(result.remaining, 0);
+    a.deepEqual(progress, [2, 1, 0]);
+    a.deepEqual(f.terminal, [f.inventory.chapters[1]!.id]);
+    a.equal(f.fetched.length, 3);
+    a.ok(f.logs.some((s) => /FAILED DONE.*Parser chapter:/.test(s)));
+  });
+}
+
+test('sync-empty preserves temporary HTTP failures, tab closure and interruption without terminal flags', async () => {
+  for (const error of [
+    new AppError('HTTP 503.', 1, true),
+    new AppError('HTTP 403.', 4),
+    new AppError('Diinterupsi.', 130),
+    Object.assign(new AppError('Worker tab closed.', 3), { workerTabClosed: true }),
+  ]) {
+    const f = fixture();
+    const adapter = new SakuraCatalogSource({
+      open: async () => {},
+      close: async () => {},
+      asset: async () => new Uint8Array(),
+      navigate: async (_url, ready) => {
+        ready('<h2 class="title-chapter">Wrong chapter</h2><div id="chapter-content"></div>');
+        throw error;
+      },
+    });
+    f.source.chapter = (ref) => adapter.chapter(ref);
+    await a.rejects(f.service.syncMissing(f.inventory), (e) => e === error);
+    a.deepEqual(f.terminal, []);
+  }
+});
